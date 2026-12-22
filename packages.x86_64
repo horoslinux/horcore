@@ -35,7 +35,6 @@ iw
 openssh
 sudo
 nano
-htop
 git
 # pv: copytoram sırasında ilerleme çubuğu
 pv

@@ -1,19 +1,21 @@
 # Her profilde kurulan paketler
+
 nano
 ufw
 openssh
 networkmanager
 plymouth
-
-# Günlük terminal araçları
 less
-htop
+
 # fastfetch: sistem bilgisi; otomatik banner yok, `fastfetch` ile çalıştırılır.
+
 fastfetch
 curl
 wget
 bash-completion
+
 # Kali tarzı geçmişten öneri (zsh-autosuggestions) için varsayılan kabuk zsh.
+
 zsh
 zsh-autosuggestions
 zsh-syntax-highlighting
@@ -23,8 +25,11 @@ pciutils
 usbutils
 
 # Çift sistem: Windows'u GRUB menüsünde göstermek için
+
 os-prober
 fuse3
+
 # FAT (ESP) bölümünü denetlemek/onarmak için
+
 dosfstools
 zram-generator

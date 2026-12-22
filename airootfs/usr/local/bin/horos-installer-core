@@ -616,6 +616,7 @@ def read_list(p):
 # Yollar archinstall config'inin yanisindaki .branding dosyasina yazilir; bash
 # kurulumdan sonra onlari okuyup cp -a ile hedef sisteme kopyalar.
 STAGE = tempfile.mkdtemp(prefix="horos-branding.")
+os.chmod(STAGE, 0o755)
 post_fd, POST = tempfile.mkstemp(prefix="horos-post-actions.", suffix=".sh")
 os.close(post_fd)
 os.chmod(POST, 0o755)
@@ -960,7 +961,7 @@ if wallpapers:
         image_dir = f"/usr/share/wallpapers/{pkg}/contents/images"
         commands.append(write_cmd(path, f"{image_dir}/1920x1080{ext}", "644"))
         meta = {
-            "KPackageStructure": "Plasma/Wallpaper",
+            "KPackageStructure": "Wallpaper/Images",
             "KPlugin": {
                 "Id": pkg,
                 "Name": wp_label(path),
@@ -968,7 +969,6 @@ if wallpapers:
                 "License": "CC-BY-SA-4.0",
                 "Authors": [{"Name": "HorOS Project"}],
             },
-            "ServiceTypes": ["Plasma/Wallpaper"],
             "X-KDE-PlasmaImageWallpaper-AccentColor": "#FCC41D",
         }
         write_text(f"/usr/share/wallpapers/{pkg}/metadata.json",
@@ -1358,6 +1358,7 @@ apply_branding() {
     return 1
   fi
 
+  chmod 755 "$staging"
   trace cp -a "$staging/." "$m/"
   cp -a "$staging/." "$m/" || rc=1
 
