@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Id": "org.horos.desktop",
+        "Name": "HorOS",
+        "Description": "HorOS Linux global theme",
+        "Authors": [
+            {
+                "Name": "HorOS Project"
+            }
+        ],
+        "License": "GPL-2.0-or-later",
+        "Version": "1.0"
+    },
+    "X-Plasma-APIVersion": "2"
+}

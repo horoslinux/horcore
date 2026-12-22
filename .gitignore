@@ -4,6 +4,10 @@
 *.iso
 *.iso.sha256
 
+# çevrimdışı kurulum deposu (make-offline-repo.sh üretir)
+/offline/
+/airootfs/usr/share/horos/offline/
+
 # derleme günlükleri
 build*.log
 build.rc
@@ -11,3 +15,6 @@ build.rc
 # build.sh tarafindan olusturulan sembolik linkler (kaynak degil)
 /airootfs/usr/share/icons/
 /airootfs/usr/share/pixmaps/
+
+# plasma-setup paketi (make-plasma-setup.sh üretir)
+/airootfs/usr/share/horos/firstboot/

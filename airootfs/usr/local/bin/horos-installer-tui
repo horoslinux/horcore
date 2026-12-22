@@ -21,14 +21,14 @@ horos_theme
 
 # Arka uç saf kütüphanedir; tüm yardımcılar ve durum değişkenleri bu kabuğa yüklenir.
 # whiptail yalnızca çalışma zamanında gerekir; arka uç her durumda yüklenmelidir.
-[[ -r "$BACKEND" ]] || { echo "$BACKEND bulunamadı." >&2; exit 1; }
+[[ -r "$BACKEND" ]] || { echo "error: $BACKEND: No such file" >&2; exit 1; }
 # shellcheck source=horos-installer-core
 source "$BACKEND"
 
 # ------------------------------------------------------------------ TUI yardımcıları
 check_ui() {
   command -v whiptail >/dev/null 2>&1 || {
-    echo "whiptail bulunamadı. ISO'ya 'libnewt' paketini ekle." >&2
+    echo "error: whiptail: command not found (pacman -S libnewt)" >&2
     exit 1
   }
 }
@@ -50,8 +50,8 @@ pick() { # whiptail çıktısını stdout'a verir; iptal/ESC -> 1
   printf '%s' "$out"
 }
 
-# ------------------------------------------------------------------ 1) Ağ
-set_hostname_tui() {
+# ------------------------------------------------------------------ 1) Makine adı
+step_hostname() {
   local h
   while true; do
     h="$(pick --inputbox "Makine adı (küçük harf, rakam ve '-'):" 10 60 "$hostname_v")" || return 0
@@ -60,305 +60,6 @@ set_hostname_tui() {
       return 0
     fi
     info "Geçersiz ad. Örnek: horos-pc"
-  done
-}
-
-# ------------------------------------------------------------------ Wi-Fi (kolay mod)
-# nmtui'ye göndermeden tarama + seçim + parola akışını whiptail içinde yapar.
-wifi_iface() {
-  nmcli -t -f DEVICE,TYPE device status 2>/dev/null | awk -F: '$2 == "wifi" { print $1; exit }'
-}
-
-wifi_is_connected() { # $1 aygıt
-  local state
-  state="$(nmcli -t -f DEVICE,STATE device status 2>/dev/null | awk -F: -v d="$1" '$1 == d { print $2; exit }')"
-  [[ "$state" == "connected" ]]
-}
-
-wifi_connect_once() { # $1 aygıt, $2 SSID, $3 parola (opsiyonel)
-  local iface="$1" ssid="$2" pass="${3-}" out rc
-  if [[ -n "$pass" ]]; then
-    out="$(nmcli device wifi connect "$ssid" password "$pass" ifname "$iface" 2>&1)"; rc=$?
-  else
-    out="$(nmcli device wifi connect "$ssid" ifname "$iface" 2>&1)"; rc=$?
-  fi
-  if (( rc != 0 )); then
-    printf '%s\n' "$out"
-    return 1
-  fi
-  # nmcli bağlantıyı kurarken IP'yi bekler; yine de kısa bir doğrulama yap.
-  for _ in 1 2 3; do
-    wifi_is_connected "$iface" && return 0
-    sleep 1
-  done
-  printf '%s\n' "${out:-Bağlantı kuruldu ancak aygıt hazır olmadı.}"
-  return 1
-}
-
-wifi_connect_tui() {
-  local iface line rest ssid sig sec inuse choice pass out
-  local -a rows=() items=() ssids=() secs=() args=()
-  local i=0
-
-  iface="$(wifi_iface)"
-  if [[ -z "$iface" ]]; then
-    info "Bu makinede Wi-Fi aygıtı bulunamadı.\nEthernet bağlıysa doğrudan devam edebilirsin." 10 68
-    return 0
-  fi
-  nmcli radio wifi on >/dev/null 2>&1 || true
-
-  while true; do
-    mapfile -t rows < <(nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list ifname "$iface" --rescan auto 2>/dev/null)
-    items=(); ssids=(); secs=(); i=0
-    for line in "${rows[@]}"; do
-      [[ -n "$line" ]] || continue
-      # SSID'nin içinde ':' olabilir; sağdan SIGNAL/SECURITY'yi ayır, kalanı SSID yap.
-      inuse="${line%%:*}"; rest="${line#*:}"
-      sec="${rest##*:}"; rest="${rest%:*}"
-      sig="${rest##*:}"; ssid="${rest%:*}"
-      [[ -n "$ssid" ]] || continue   # gizli ağlar listeye girmez
-      i=$((i + 1))
-      items+=("$i" "$(printf '%-26.26s  %3s%%  %-8.8s%s' "$ssid" "${sig:-0}" "${sec:---}" "${inuse:+  *}")")
-      ssids[$i]="$ssid"; secs[$i]="$sec"
-    done
-
-    args=(--menu "Wi-Fi ağı seç ($iface)\n\n* = şu an bağlı olunan ağ\nSinyal yüzdesi ve güvenlik türü gösterilir." 22 76 12)
-    (( i > 0 )) && args+=("${items[@]}")
-    args+=(
-      r "Listeyi yeniden tara"
-      m "Ağ adını elle yaz (gizli ağ)"
-      n "nmtui ile gelişmiş ayarlar"
-      b "Geri dön"
-    )
-    choice="$(pick "${args[@]}")" || return 0
-
-    case "$choice" in
-      r) continue ;;
-      b) return 0 ;;
-      n) nmtui || true; return 0 ;;
-      m)
-        ssid="$(pick --inputbox "Ağ adı (SSID):" 9 62)" || continue
-        [[ -n "$ssid" ]] || continue
-        sec="WPA"
-        ;;
-      *)
-        ssid="${ssids[10#$choice]-}"
-        sec="${secs[10#$choice]-}"
-        [[ -n "$ssid" ]] || continue
-        ;;
-    esac
-
-    # Açık ağ veya kayıtlı profil: parola sormadan dene.
-    if out="$(wifi_connect_once "$iface" "$ssid" 2>&1)"; then
-      net_state="Bağlı"
-      info "Bağlandı: $ssid\n\nAğ durumu güncellendi; kuruluma devam edebilirsin." 10 68
-      return 0
-    fi
-
-    # Parola korumalı ağ: ilk deneme kayıtlı profille başarısız oldu.
-    if [[ "$sec" != "--" && -n "$sec" ]]; then
-      pass="$(pick --passwordbox "\"$ssid\" parolası (en az 8 karakter):" 10 72)" || continue
-      if (( ${#pass} < 8 )); then
-        info "Wi-Fi parolası en az 8 karakter olmalı."; continue
-      fi
-      if out="$(wifi_connect_once "$iface" "$ssid" "$pass" 2>&1)"; then
-        net_state="Bağlı"
-        info "Bağlandı: $ssid\n\nAğ durumu güncellendi; kuruluma devam edebilirsin." 10 68
-        return 0
-      fi
-    fi
-
-    info "Bağlanamadı: $ssid\n\n$(printf '%s' "$out" | tail -n 6)\n\nSSID/parolayı denetleyip tekrar dene." 14 76
-  done
-}
-
-step_network() {
-  local choice msg
-  local -a args=()
-  while true; do
-    if have_net; then net_state="Bağlı"; else net_state="Bağlı değil"; fi
-    msg="Kurulum için internet bağlantısı gerekir.\n\nAğ durumu : $net_state\nMakine adı: $hostname_v\n\nWi-Fi için ağ seçip parolayı yazman yeterli; gelişmiş ayarlar nmtui'de."
-    args=()
-    [[ "$net_state" != "Bağlı" ]] && args+=(--default-item 2)
-    args+=(
-      --menu "$msg" 19 74 5
-      "1" "Ağ durumunu yeniden denetle"
-      "2" "Wi-Fi ağına bağlan (kolay)"
-      "3" "Ağı yapılandır (nmtui — gelişmiş)"
-      "4" "Makine adını ayarla ($hostname_v)"
-      "5" "Devam et"
-    )
-    choice="$(pick "${args[@]}")" || abort
-    case "$choice" in
-      1) continue ;;
-      2) wifi_connect_tui ;;
-      3) nmtui || true; continue ;;
-      4) set_hostname_tui ;;
-      5) return 0 ;;
-      *) abort ;;
-    esac
-  done
-}
-
-# ------------------------------------------------------------------ 2) IP'den bölge/dil
-detect_locale_from_ip() {
-  local tz="" c="" kb2="" l2=""
-  if have_net; then
-    tz="$(ip_lookup timezone || true)"
-    c="$(ip_lookup country || true)"
-  fi
-  if [[ -n "$tz" && -f "/usr/share/zoneinfo/$tz" ]]; then
-    timezone="$tz"; tz_src="IP'den tespit edildi"
-  fi
-  if [[ "$c" =~ ^[A-Z]{2}$ ]]; then
-    country="$c"
-    kb2="$(keymap_for_country "$c")"
-    if keymap_exists "$kb2"; then kb="$kb2"; fi
-    l2="$(locale_for_country "$c")"
-    locale_exists "$l2" && lang="$l2"
-    lang_src="IP'den tespit edildi ($c)"
-  fi
-  if have_net; then net_state="Bağlı"; else net_state="Bağlı değil"; fi
-}
-
-tui_keyboard() {
-  local k
-  while true; do
-    k="$(pick --inputbox "Klavye düzeni (örn: us, trq, trf, uk, de-latin1):" 10 66 "$kb")" || return 0
-    if keymap_exists "$k"; then
-      kb="$k"; kb_ok=1
-      loadkeys "$kb" 2>/dev/null || true
-      return 0
-    fi
-    info "'$k' bulunamadı. Tüm düzenler için: localectl list-keymaps"
-  done
-}
-
-tui_timezone() {
-  local z matches
-  while true; do
-    z="$(pick --inputbox "Saat dilimi (örn: Europe/Istanbul, UTC; arama: ist):" 10 70 "$timezone")" || return 0
-    if [[ "$z" =~ ^[A-Za-z0-9_+/-]+$ && -f "/usr/share/zoneinfo/$z" ]]; then
-      timezone="$z"; tz_src="elle seçildi"
-      return 0
-    fi
-    matches="$(timedatectl list-timezones 2>/dev/null | grep -i -- "${z//[^A-Za-z0-9_+\/-]/}" | head -n 8 | tr '\n' ' ')"
-    info "Bulunamadı. Eşleşenler:\n${matches:-yok}\n\nÖrnek: Europe/Istanbul"
-  done
-}
-
-tui_language() {
-  local l
-  while true; do
-    l="$(pick --inputbox "Sistem dili (örn: tr_TR, en_US, de_DE):" 10 66 "$lang")" || return 0
-    if locale_exists "$l"; then
-      lang="$l"; lang_src="elle seçildi"
-      return 0
-    fi
-    info "Bu locale /etc/locale.gen içinde yok.\nÖrnek: tr_TR, en_US, de_DE, fr_FR"
-  done
-}
-
-step_locale() {
-  local choice msg
-  detect_locale_from_ip
-  while true; do
-    msg="IP adresinden tespit edilen ayarlar:\n\nKlavye düzeni : $kb\nSaat dilimi   : $timezone\nDil           : $lang\n\nKaynak: ${country:-bilinmiyor} · $lang_src"
-    choice="$(pick --menu "$msg" 17 72 5 \
-      "1" "Klavye düzenini değiştir ($kb)" \
-      "2" "Saat dilimini değiştir ($timezone)" \
-      "3" "Dili değiştir ($lang)" \
-      "4" "IP tespitini yeniden çalıştır" \
-      "5" "Onayla ve devam et")" || abort
-    case "$choice" in
-      1) tui_keyboard ;;
-      2) tui_timezone ;;
-      3) tui_language ;;
-      4) detect_locale_from_ip ;;
-      5) kb_ok=1; loadkeys "$kb" 2>/dev/null || true; return 0 ;;
-      *) abort ;;
-    esac
-  done
-}
-
-# ------------------------------------------------------------------ 3) Profil / masaüstü
-step_desktop() {
-  local d
-  d="$(pick --radiolist "Masaüstü ortamı (yalnızca Workstation):" 15 68 3 \
-    "none"   "Kurma — yalnızca terminal" off \
-    "kde"    "KDE Plasma" on \
-    "gnome"  "GNOME" off)" || abort
-  case "$d" in
-    none)  desktop="" ;;
-    kde)   desktop=kde ;;
-    gnome) desktop=gnome ;;
-    *)     abort ;;
-  esac
-}
-
-step_software() {
-  local profiles=() items=() p i=0 pc
-  mapfile -t profiles < <(find "$PROFILE_DIR" -mindepth 1 -maxdepth 1 -type d ! -name common -printf '%f\n' 2>/dev/null | sort)
-  (( ${#profiles[@]} > 0 )) || { info "Profil bulunamadı: $PROFILE_DIR"; abort; }
-  for p in "${profiles[@]}"; do
-    i=$((i + 1))
-    items+=("$i" "$(profile_title "$p")")
-  done
-  pc="$(pick --menu "Kurulum profilini seç:" 18 76 "${#profiles[@]}" "${items[@]}")" || abort
-  profile="${profiles[10#$pc - 1]}"
-  if [[ "$profile" == workstation ]]; then
-    step_desktop
-  else
-    desktop=""
-  fi
-}
-
-# ------------------------------------------------------------------ 4) Root / kullanıcı
-tui_password() { # $1 etiket; PW_HASH globalini doldurur
-  local label="$1" p1 p2
-  while true; do
-    p1="$(pick --passwordbox "Parola ($label; en az 8 karakter, boş = vazgeç):" 10 72)" || return 1
-    [[ -n "$p1" ]] || return 1
-    if (( ${#p1} < 8 )); then info "En az 8 karakter olmalı."; continue; fi
-    p2="$(pick --passwordbox "Parolayı tekrar yaz ($label):" 10 72)" || return 1
-    [[ "$p1" == "$p2" ]] && break
-    info "Parolalar eşleşmiyor."
-  done
-  PW_HASH="$(printf '%s' "$p1" | openssl passwd -6 -stdin)" || return 1
-  [[ "$PW_HASH" == '$6$'* ]]
-}
-
-step_accounts() {
-  local choice u admin
-  while true; do
-    choice="$(pick --radiolist "Root hesabı:" 14 70 2 \
-      "lock" "Kilitli (önerilen; sudo'lu kullanıcı ile yönet)" on \
-      "pass" "Root parolası belirle" off)" || abort
-    if [[ "$choice" == "pass" ]]; then
-      tui_password "root" || { info "Root parolası alınamadı."; continue; }
-      root_hash="$PW_HASH"
-    else
-      root_hash=""
-    fi
-
-    u="$(pick --inputbox "Kullanıcı adı (boş = kullanıcı oluşturma):" 10 68 "")" || abort
-    username=""; user_hash=""; user_admin=1
-    if [[ -n "$u" ]]; then
-      if [[ ! "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ || "$u" == root ]]; then
-        info "Geçersiz kullanıcı adı.\nKüçük harf, rakam, '_' ve '-' kullan; 'root' kullanılamaz."
-        continue
-      fi
-      tui_password "kullanıcı $u" || { info "Parola alınamadı."; continue; }
-      user_hash="$PW_HASH"
-      admin="$(pick --radiolist "Yönetici (sudo) yetkisi?" 12 62 2 \
-        "yes" "Evet — wheel grubuna ekle" on \
-        "no"  "Hayır" off)" || abort
-      if [[ "$admin" == "yes" ]]; then user_admin=1; else user_admin=0; fi
-      username="$u"
-    fi
-
-    if admin_ok; then return 0; fi
-    info "Root kilitli ve sudo'lu kullanıcı yok.\nEn az bir yönetici hesabı gerekli."
   done
 }
 
@@ -496,6 +197,39 @@ step_disk() {
   disk="$name"; disk_bytes="$size"; disk_sec="$sec"
 }
 
+# ------------------------------------------------------------------ 5b) Disk şifreleme
+tui_luks_passphrase() { # luks_pass globalini doldurur; iptal -> 1
+  local p1 p2
+  while true; do
+    p1="$(pick --passwordbox "Şifreleme parolası (klavye düzeni: $kb; en az 8 karakter; her açılışta sorulur):" 10 74)" || return 1
+    if (( ${#p1} < 8 )); then info "En az 8 karakter olmalı."; continue; fi
+    if [[ ! "$p1" =~ ^[\ -~]+$ ]]; then
+      info "Parolada yalnızca ASCII karakterler kullan (a-z, A-Z, 0-9, işaretler).\nAçılış ekranında klavye düzeni farklı olabilir; Türkçe harfler sorun çıkarır." 11 74
+      continue
+    fi
+    p2="$(pick --passwordbox "Parolayı tekrar yaz:" 10 70)" || return 1
+    if [[ "$p1" == "$p2" ]]; then luks_pass="$p1"; return 0; fi
+    info "Parolalar eşleşmiyor."
+  done
+}
+
+step_encrypt() {
+  local a
+  encrypt=0; luks_pass=""
+  if [[ "$disk_mode" == "existing" ]]; then
+    info "Disk şifreleme 'mevcut bölümü formatla' yönteminde kullanılamaz.\n\nŞifreli kurulum için 'tüm diski sil' veya 'boş alana kur' yöntemini seç." 11 74
+    return 0
+  fi
+  while true; do
+    a="$(pick --radiolist "Disk şifreleme (LUKS):" 15 78 2 \
+      "off"  "Kapalı" on \
+      "luks" "Kök bölümünü şifrele — her açılışta parola sorulur" off)" || abort
+    [[ "$a" == "luks" ]] || return 0
+    confirm "Kök bölümü LUKS ile şifrelenecek.\n\n- Parolayı unutursan verilere ulaşılamaz; kurtarma yolu yoktur.\n- /boot (önyükleme bölümü) şifrelenmez; kullanıcı verisi ve sistem şifrelenir.\n- Parola her açılışta, oturum açmadan önce sorulur.\n\nDevam edilsin mi?" 15 76 || continue
+    if tui_luks_passphrase; then encrypt=1; return 0; fi
+  done
+}
+
 # ------------------------------------------------------------------ 6) Takas
 step_swap() {
   local a v
@@ -517,7 +251,7 @@ step_swap() {
 
 # ------------------------------------------------------------------ 7) Son onay
 step_final() {
-  local disk_v warn root_v user_v text
+  local disk_v warn text
   if [[ -n "$disk" ]]; then
     if [[ "$disk_mode" == "partial" ]]; then
       disk_v="$disk ($(human_size "$disk_bytes")) — ${partial_size} MiB, bölümler korunur"
@@ -534,29 +268,27 @@ step_final() {
     warn="UYARI: Kurulum hedefi seçilmedi."
   fi
 
-  if [[ -n "$root_hash" ]]; then root_v="parolalı"; else root_v="kilitli"; fi
-  user_v="${username:-oluşturulmadı}"
-  [[ -n "$username" ]] && (( user_admin )) && user_v+=" (sudo)"
-
   text="KURULUM ÖZETİ\n\n"
-  text+="Ağ       : $net_state · $hostname_v\n"
-  text+="Bölge    : $kb · $timezone · $lang ($lang_src)\n"
-  text+="Yazılım  : $(profile_short "$profile") / $(desktop_label) · limon (temel)\n"
+  text+="Makine   : $hostname_v\n"
+  text+="Kaynak   : ISO yerel paket deposu (çevrimdışı)\n"
+  text+="Bölge    : $kb · $timezone · $lang (varsayılan; ilk açılışta Plasma Setup'ta değişir)\n"
+  text+="Sürüm    : HorOS $(edition_title "$edition") · limon (temel)\n"
   text+="Disk     : $disk_v\n"
   text+="Dosya sistemi: $fs_type$([[ "$fs_type" == "btrfs" && "$snapshots" == 1 ]] && echo ' + snapshot')\n"
-  text+="Hesap    : root $root_v · $user_v\n"
+  text+="Şifreleme: $( ((encrypt)) && echo 'LUKS (açılışta parola sorar)' || echo 'kapalı')\n"
+  text+="Hesap    : ilk açılışta Plasma Setup ile oluşturulacak · root kilitli\n"
   text+="Takas    : $(swap_label)\n"
   text+="Sürücüler: $driver_note\n\n"
   text+="$warn\n\n"
   text+="Onaylarsan kurulum başlar."
 
-  confirm "$text" 24 78
+  confirm "$text" 25 78
 }
 
 # ------------------------------------------------------------------ akış
 tui_main() {
   if [[ $EUID -ne 0 ]]; then
-    echo "Kurulum aracı root olarak çalıştırılmalı." >&2
+    echo "error: must be root" >&2
     exit 1
   fi
   check_ui
@@ -564,22 +296,35 @@ tui_main() {
     info "archinstall bulunamadı. ISO görüntüsü eksik olabilir."; exit 1
   fi
 
-  profile="$(find "$PROFILE_DIR" -mindepth 1 -maxdepth 1 -type d ! -name common -printf '%f\n' 2>/dev/null | sort | head -n1)"
-  [[ -n "$profile" ]] || { info "Profil dizini bulunamadı: $PROFILE_DIR"; exit 1; }
+  # Sürüm (kde) ISO'ya gömülüdür; kullanıcıya sorulmaz.
+  edition="${HOROS_EDITION:-}"
+  [[ -z "$edition" && -r "$EDITION_FILE" ]] && edition="$(head -n1 "$EDITION_FILE")"
+  if [[ -z "$edition" || ! -d "$PROFILE_DIR/$edition" ]]; then
+    info "Sürüm profili bulunamadı: ${edition:-?} ($PROFILE_DIR)"; exit 1
+  fi
+
+  if [[ -z "$DRYRUN" ]] && ! offline_payload_available; then
+    info "ISO'da çevrimdışı paket deposu veya limon dosyaları eksik."; exit 1
+  fi
+
+  if ! firstboot_available; then
+    echo "error: no plasma-setup-*.pkg.tar.* in $FIRSTBOOT_DIR" >&2
+    exit 1
+  fi
+  firstboot=1; username=""; user_hash=""; root_hash=""
 
   trap cleanup EXIT
   swap_mib="$(swap_size_for_ram)"
   detect_drivers
   extras=""                  # limon her kurulumda temel; provider isteğe bağlı
 
-  step_network
-  step_locale
-  step_software
-  step_accounts
+  loadkeys "$kb" 2>/dev/null || true
+  step_hostname
   step_disk
+  step_encrypt
   step_swap
   if ! step_final; then
-    echo "Vazgeçildi." >&2
+    echo "aborted" >&2
     exit 130
   fi
   begin_install              # son onay alındı; arka uç kurulumu başlatır

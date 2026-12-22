@@ -4,18 +4,20 @@
 set -uo pipefail
 export LC_ALL=C.UTF-8   # ${#var} karakter saysın (Türkçe harflerle hizalama)
 
-# Kurulum betiği kaynak ağacın içinde çalışır (pip install -e .): önce depoyu klonlarız.
-LIMON_REPO="https://github.com/horoslinux/limon.git"
 PROFILE_DIR="${HOROS_PROFILE_DIR:-/usr/share/horos/profiles}"
 KEYMAP_DIR="${KEYMAP_DIR:-/usr/share/kbd/keymaps}"
 DRYRUN="${HOROS_DRYRUN:-}"
+EDITION_FILE="${HOROS_EDITION_FILE:-/usr/share/horos/edition}"
+FIRSTBOOT_DIR="${HOROS_FIRSTBOOT_DIR:-/usr/share/horos/firstboot}"
+firstboot_available() { compgen -G "$FIRSTBOOT_DIR/plasma-setup-[0-9]*.pkg.tar.*" >/dev/null; }
+trace() { printf '+ %s\n' "$*"; }
 
 Y=$'\e[1;33m'; R=$'\e[1;31m'; G=$'\e[1;32m'; D=$'\e[2m'; N=$'\e[0m'
 
 # ---- Durum (özet ekranındaki her satır bir değişken) ----
-kb=us; timezone=UTC; tz_src="varsayılan"; country=""
-lang="en_US"; lang_src="varsayılan"
-profile=""; extras=""; desktop=""
+kb=us; timezone=UTC
+lang="en_US"
+edition=""; extras=""
 disk=""; disk_bytes=0; disk_sec=512
 # Kurulum modu: "full" = tüm diski sil; "partial" = mevcut bölümleri koru, boş alana kur.
 disk_mode="full"; partial_start=0; partial_size=0
@@ -24,63 +26,26 @@ partial_esp=""; partial_esp_start=0; partial_esp_size=0; partial_esp_fs="fat32"
 existing_part=""; existing_esp=""
 # Kök dosya sistemi ve isteğe bağlı anlık görüntü (snapshot) desteği.
 fs_type="ext4"; snapshots=0
-hostname_v="horos"; net_state="denetleniyor..."
-root_hash=""; username=""; user_hash=""; user_admin=1
+hostname_v="horos"
+root_hash=""; username=""; user_hash=""; user_admin=1; firstboot=0
 PW_HASH=""
 kb_ok=0
 CFG=""; BRAND_META=""; BRAND_STAGE=""; BRAND_POST=""; MOUNT_DIRS=()
 # Takas varsayılan olarak açık; boyut kurulum ortamının RAM'ine göre seçilir.
 swap_on=1; swap_mib=0
+# Disk şifreleme (LUKS): parola yalnızca bellekte tutulur, diske yazılmaz.
+encrypt=0; luks_pass=""; LUKS_OPENED=(); LUKS_DEV=""; ROOT_PART=""; ROOT_DEV=""
 # Donanıma göre eklenen sürücü paketleri (lspci/lsusb ile algılanır).
 driver_pkgs=""; driver_note="algılanmadı"
-
 # ---------------------------------------------------------------- yardımcılar
-# ICMP engellenmiş ağlarda yanlış "bağlantı yok" dememek için ping + HTTPS denetimi.
-have_net() {
-  ping -c1 -W1 archlinux.org &>/dev/null && return 0
-  curl -fsS --max-time 2 -o /dev/null https://archlinux.org/ &>/dev/null
-}
+# ISO'ya gömülü pacman deposu. build.sh bu dizini
+# /usr/share/horos/offline/repo altına kopyalar.
+offline_repo_dir() { echo "${HOROS_OFFLINE_REPO:-/usr/share/horos/offline/repo}"; }
 
-ip_lookup() { # $1: alan (timezone | country)
-  local url val
-  for url in "https://ipapi.co/$1" "https://ipinfo.io/$1"; do
-    val="$(curl -fsS --max-time 2 "$url" 2>/dev/null | tr -d '[:space:]')" || continue
-    if [[ "$val" =~ ^[A-Za-z0-9_+/-]+$ ]]; then echo "$val"; return 0; fi
-  done
-  return 1
-}
-
-keymap_for_country() {
-  case "$1" in
-    TR) echo trq ;;       US) echo us ;;         GB) echo uk ;;
-    DE|AT) echo de-latin1 ;;  FR) echo fr ;;     ES) echo es ;;
-    IT) echo it ;;        PT) echo pt-latin1 ;;  BR) echo br-abnt2 ;;
-    NL) echo nl ;;        BE) echo be-latin1 ;;  CH) echo sg-latin1 ;;
-    SE) echo sv-latin1 ;; NO) echo no ;;         DK) echo dk ;;
-    FI) echo fi ;;        PL) echo pl ;;         CZ) echo cz-lat2 ;;
-    RU) echo ru ;;        UA) echo ua ;;         GR) echo gr ;;
-    HU) echo hu ;;        RO) echo ro ;;         IE) echo ie ;;
-    JP) echo jp106 ;;
-    *) echo us ;;
-  esac
-}
-
-locale_for_country() {
-  case "$1" in
-    TR) echo tr_TR ;;
-    US) echo en_US ;;
-    GB) echo en_GB ;;   IE) echo en_IE ;;   AU) echo en_AU ;;   NZ) echo en_NZ ;;
-    CA) echo en_CA ;;   ZA) echo en_ZA ;;   IN) echo en_IN ;;
-    DE) echo de_DE ;;   AT) echo de_AT ;;   CH) echo de_CH ;;
-    FR) echo fr_FR ;;   BE) echo nl_BE ;;   LU) echo fr_LU ;;
-    ES) echo es_ES ;;   IT) echo it_IT ;;   PT) echo pt_PT ;;   BR) echo pt_BR ;;
-    NL) echo nl_NL ;;   SE) echo sv_SE ;;   NO) echo nb_NO ;;   DK) echo da_DK ;;
-    FI) echo fi_FI ;;   PL) echo pl_PL ;;   CZ) echo cs_CZ ;;   SK) echo sk_SK ;;
-    RU) echo ru_RU ;;   UA) echo uk_UA ;;   GR) echo el_GR ;;   HU) echo hu_HU ;;
-    RO) echo ro_RO ;;   BG) echo bg_BG ;;   JP) echo ja_JP ;;   KR) echo ko_KR ;;
-    CN) echo zh_CN ;;   TW) echo zh_TW ;;
-    *)  echo en_US ;;
-  esac
+offline_repo_available() {
+  local d
+  d="$(offline_repo_dir)"
+  [[ -f "$d/horos-offline.db" || -f "$d/horos-offline.db.tar.gz" ]]
 }
 
 locale_exists() {
@@ -97,12 +62,16 @@ keymap_exists() {
     | grep -Fxq -e "$1.map" -e "$1.map.gz"
 }
 
-profile_title() {
+offline_payload_available() {
+  offline_repo_available \
+    && [[ -f /usr/share/horos/offline/limon/pyproject.toml ]] \
+    && compgen -G '/usr/share/horos/offline/wheels/*.whl' >/dev/null
+}
+
+edition_title() { # $1: sürüm (profiles/<sürüm>/title)
   local f="$PROFILE_DIR/$1/title"
   if [[ -f "$f" ]]; then head -n1 "$f"; else echo "$1"; fi
 }
-
-profile_short() { profile_title "$1" | sed 's/ —.*//'; }
 
 limon_label() {
   # limon tabanı her kurulumda gelir; extras yalnızca provider SDK'larını ekler.
@@ -115,17 +84,6 @@ limon_label() {
   esac
 }
 
-desktop_label() {
-  if [[ "$profile" != workstation ]]; then
-    echo "— (yalnızca Workstation)"
-    return
-  fi
-  case "$desktop" in
-    kde) echo "KDE Plasma" ;;
-    gnome) echo "GNOME" ;;
-    *) echo "Kurulmayacak" ;;
-  esac
-}
 
 # ---------------------------------------------------------------- takas (swap)
 swap_size_for_ram() { # MiB; küçük RAM'de 2x, orta RAM'de 1x, büyük RAM'de 8 GiB
@@ -147,20 +105,28 @@ swap_label() {
 
 # ------------------------------------------------------------- donanım/sürücüler
 detect_drivers() {
-  local pci="" usb="" product="" pkgs="" names=""
+  local pci="" nvidia_pci="" product="" pkgs="" names=""
   if command -v lspci >/dev/null 2>&1; then
     pci="$(lspci -nn 2>/dev/null || true)"
   elif [[ -r /proc/bus/pci/devices ]]; then
     pci="$(cat /proc/bus/pci/devices 2>/dev/null || true)"
   fi
-  command -v lsusb >/dev/null 2>&1 && usb="$(lsusb 2>/dev/null || true)"
   [[ -r /sys/class/dmi/id/product_name ]] && \
     product="$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_name 2>/dev/null || true)"
 
-  # NVIDIA: çekirdek modülü + kullanıcı alanı araçları.
-  if grep -qiE '10de:|nvidia' <<<"$pci"; then
-    pkgs+=" nvidia nvidia-utils nvidia-settings linux-headers"
-    names+=" NVIDIA"
+  # NVIDIA: Arch deposundaki klasik "nvidia" paketi Aralık 2025'te kaldırıldı,
+  # yerine nvidia-open geldi. Açık modül yalnızca Turing ve sonrasını destekler
+  # (TU/GA/AD/GB kod adları: GTX 16xx, RTX). Pascal ve eskisinde depo sürücüsü
+  # yok; pacstrap'i kırmamak için mesa ile (nouveau) devam edilir.
+  nvidia_pci="$(grep -iE '10de:|nvidia' <<<"$pci" || true)"
+  if [[ -n "$nvidia_pci" ]]; then
+    if grep -qiE '(TU|GA|AD|GB)[0-9]{3}' <<<"$nvidia_pci"; then
+      pkgs+=" nvidia-open nvidia-utils"
+      names+=" NVIDIA"
+    else
+      pkgs+=" mesa"
+      names+=" NVIDIA (nouveau)"
+    fi
   fi
   # AMD/Intel GPU: mesa (Wayland/X.org için ortak sürücü yığını).
   if grep -qiE 'vga compatible|3d controller|display controller' <<<"$pci" &&
@@ -186,12 +152,9 @@ detect_drivers() {
     grep -qi vmware     <<<"$pci" && pkgs+=" open-vm-tools"
     grep -qi qemu       <<<"$pci" && pkgs+=" qemu-guest-agent spice-vdagent"
   fi
-  if grep -qi bluetooth <<<"$usb$product"; then
-    pkgs+=" bluez bluez-utils"
-    names+=" Bluetooth"
-  fi
-
-  driver_pkgs="$(tr -s '[:space:]' ' ' <<<"$pkgs" | sed 's/^ //; s/ $//')"
+  # Bluetooth algılamaya bağlı değil: bluez ve servisi KDE profiline eklendi.
+  driver_pkgs="$(tr -s '[:space:]' '\n' <<<"$pkgs" | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
+  driver_pkgs="${driver_pkgs% }"
   driver_note="${names#, }"
   [[ -z "$driver_note" ]] && driver_note="ek sürücü gerekmiyor"
 }
@@ -208,16 +171,18 @@ is_efi() {
 
 # Bozuk cikislarda (IPT, Ctrl-C, hata) tum gecici dosya ve mount'lar temizlenir.
 cleanup() {
-  [[ -n "$CFG" ]] && rm -f "$CFG"
+  [[ -n "$CFG" ]] && rm -f "$CFG" "$CFG.creds"
   [[ -n "$BRAND_META" ]] && rm -f "$BRAND_META"
   [[ -n "$BRAND_STAGE" ]] && rm -rf "$BRAND_STAGE"
   [[ -n "$BRAND_POST" ]] && rm -f "$BRAND_POST"
+  restore_online_pacman_conf
   local d
   for d in "${MOUNT_DIRS[@]:-}"; do
     [[ -n "$d" ]] || continue
     umount -R "$d" 2>/dev/null || true
     rmdir "$d" 2>/dev/null || true
   done
+  luks_close_all
 }
 
 forget_mount() {
@@ -256,10 +221,6 @@ mount_root_part() { # $1 bölüm, $2 bağlama noktası, $3 ro|rw
   fi
   mount -o "$opt" "$part" "$m"
 }
-
-# Ağ + konum tespiti arka planda çalışır; ekran beklemeden açılır, sonuç gelince özet güncellenir.
-
-# Sonuç geldiyse uygular; ekranın yenilenmesi gerekiyorsa 0 döner.
 
 # ---------------------------------------------------------------- bölümler
 
@@ -450,33 +411,38 @@ PY
 prepare_existing_target() { # $1 kök bölüm, $2 ESP (opsiyonel)
   local part="$1" esp="${2-}" out
   [[ -n "$part" && -b "$part" ]] || {
-    echo "HATA: Geçerli bir bölüm seçilmedi: $part" >&2; return 1
+    echo "error: $part: not a block device" >&2; return 1
   }
-  echo "Seçilen bölüm ($fs_type) formatlanıyor: $part"
+  trace umount -f "$part"
   umount -f "$part" 2>/dev/null || true
+  trace wipefs -a "$part"
   wipefs -a "$part" >/dev/null 2>&1 || true
   if [[ "$fs_type" == "btrfs" ]]; then
+    trace mkfs.btrfs -f -L HorOS "$part"
     if ! out="$(mkfs.btrfs -f -L HorOS "$part" 2>&1)"; then
-      echo "HATA: $part btrfs olarak formatlanamadı." >&2
+      echo "error: mkfs.btrfs $part failed" >&2
       printf '%s\n' "$out" >&2
       return 1
     fi
     mkdir -p /mnt || return 1
+    trace mount "$part" /mnt
     if ! mount "$part" /mnt; then
-      echo "HATA: $part /mnt içine bağlanamadı." >&2
+      echo "error: mount $part /mnt failed" >&2
       return 1
     fi
     for sv in @ @home @var @snapshots; do
+      trace btrfs subvolume create "/mnt/$sv"
       btrfs subvolume create "/mnt/$sv" >/dev/null 2>&1 || {
-        echo "HATA: $sv alt birimi oluşturulamadı." >&2
+        echo "error: btrfs subvolume create /mnt/$sv failed" >&2
         umount /mnt 2>/dev/null || true
         return 1
       }
     done
     umount /mnt 2>/dev/null || true
     # archinstall pre-mount modu bağlı alt birimleri algılar; hepsini bağla.
+    trace mount -o "subvol=@,compress=zstd" "$part" /mnt
     if ! mount -o "subvol=@,compress=zstd" "$part" /mnt; then
-      echo "HATA: @ alt birimi /mnt içine bağlanamadı." >&2
+      echo "error: mount -o subvol=@ $part /mnt failed" >&2
       return 1
     fi
     mkdir -p /mnt/home /mnt/var /mnt/.snapshots || { umount /mnt; return 1; }
@@ -484,22 +450,25 @@ prepare_existing_target() { # $1 kök bölüm, $2 ESP (opsiyonel)
     mount -o "subvol=@var,compress=zstd" "$part" /mnt/var || { umount -R /mnt; return 1; }
     mount -o "subvol=@snapshots,compress=zstd" "$part" /mnt/.snapshots || { umount -R /mnt; return 1; }
   else
+    trace mkfs.ext4 -F -L HorOS "$part"
     if ! out="$(mkfs.ext4 -F -L HorOS "$part" 2>&1)"; then
-      echo "HATA: $part formatlanamadı." >&2
+      echo "error: mkfs.ext4 $part failed" >&2
       printf '%s\n' "$out" >&2
       return 1
     fi
     mkdir -p /mnt || return 1
+    trace mount "$part" /mnt
     if ! mount "$part" /mnt; then
-      echo "HATA: $part /mnt içine bağlanamadı." >&2
+      echo "error: mount $part /mnt failed" >&2
       return 1
     fi
   fi
   if [[ -n "$esp" && -b "$esp" ]]; then
     umount -f "$esp" 2>/dev/null || true
     mkdir -p /mnt/boot || { umount /mnt; return 1; }
+    trace mount "$esp" /mnt/boot
     if ! mount "$esp" /mnt/boot; then
-      echo "UYARI: $esp /boot içine bağlanamadı." >&2
+      echo "error: mount $esp /mnt/boot failed" >&2
       umount /mnt 2>/dev/null || true
       return 1
     fi
@@ -514,7 +483,7 @@ prepare_existing_target() { # $1 kök bölüm, $2 ESP (opsiyonel)
 # ---------------------------------------------------------------- özet ekranı
 
 
-admin_ok() { [[ -n "$root_hash" ]] || { [[ -n "$username" ]] && (( user_admin == 1 )); }; }
+admin_ok() { (( firstboot )) || [[ -n "$root_hash" ]] || { [[ -n "$username" ]] && (( user_admin == 1 )); }; }
 
 
 # ---------------------------------------------------------------- kurulum hazırlığı
@@ -523,49 +492,55 @@ wait_unit() { # $1 unit, $2 mesaj, $3 en fazla saniye
   while (( i < max )); do
     st="$(systemctl is-active "$unit" 2>/dev/null || true)"
     case "$st" in activating|reloading) ;; *) return 0 ;; esac
-    (( i == 0 )) && echo "$msg"
+    (( i == 0 )) && trace systemctl is-active "$unit"
     sleep 1; i=$((i + 1))
   done
-  echo "UYARI: $unit $max saniyede bitmedi, devam ediliyor." >&2
+  echo "warning: $unit still $st after ${max}s" >&2
+}
+
+# Yerel depo için geçici pacman.conf. İnternet yokken core/extra
+# eşitlenmeye çalışılmasın diye yalnızca dosya deposu tanımlanır.
+write_offline_pacman_conf() {
+  local d bak=/run/horos/pacman.conf.online
+  d="$(offline_repo_dir)"
+  mkdir -p /run/horos || return 1
+  if [[ ! -f "$bak" ]]; then
+    cp -a /etc/pacman.conf "$bak.tmp" && mv "$bak.tmp" "$bak" || return 1
+  fi
+  cat > /etc/pacman.conf <<EOF
+[options]
+HoldPkg     = pacman glibc
+Architecture = auto
+Color
+CheckSpace
+NoExtract   = usr/share/wallpapers/Next/* usr/share/plasma/look-and-feel/org.kde.oxygen/* usr/share/plasma/desktoptheme/oxygen/* usr/share/color-schemes/Oxygen* usr/share/icons/Oxygen_* usr/share/icons/KDE_Classic/* usr/share/sounds/[Oo]xygen* usr/lib/qt*/plugins/*[Oo]xygen*
+SigLevel    = Never
+LocalFileSigLevel = Optional
+
+# HorOS çevrimdışı kurulum: yalnızca ISO içindeki imzasız yerel depo.
+# Hedef sisteme bu dosya değil, /run/horos/pacman.conf.online kopyalanır.
+[horos-offline]
+Server = file://$d
+SigLevel = Never
+EOF
+}
+
+restore_online_pacman_conf() {
+  if [[ -f /run/horos/pacman.conf.online ]]; then
+    cp -a /run/horos/pacman.conf.online /etc/pacman.conf
+    rm -f /run/horos/pacman.conf.online
+  fi
 }
 
 prepare_pacman() {
-  wait_unit pacman-init.service "Pacman anahtar deposu hazırlanıyor..." 120
-  wait_unit reflector.service   "Mirror listesi güncelleniyor..." 90
+  wait_unit pacman-init.service "" 120
 
-  if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" != yes ]]; then
-    echo "Saat eşitleniyor..."
-    timedatectl set-ntp true 2>/dev/null || true
-    local i
-    for i in $(seq 1 15); do
-      [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" == yes ]] && break
-      sleep 1
-    done
-  fi
-
-  echo "Paket veritabanı eşitleniyor..."
   local out
+  write_offline_pacman_conf || { echo "error: cannot write /etc/pacman.conf" >&2; return 1; }
+  trace pacman -Sy
   if out="$(pacman -Sy 2>&1)"; then return 0; fi
-
-  echo "İlk deneme başarısız oldu:" >&2
-  tail -n 6 <<<"$out" | sed 's/^/  /' >&2
-
-  if grep -qiE 'signature|pgp|keyring|unknown trust|key ' <<<"$out"; then
-    echo "Anahtar deposu yeniden hazırlanıyor..."
-    pacman-key --init >/dev/null 2>&1 || true
-    pacman-key --populate archlinux >/dev/null 2>&1 || true
-  fi
-  if grep -qiE 'failed retrieving|could not resolve|resolve host|404|timed out|timeout|no servers|failed to connect|connection' <<<"$out"; then
-    echo "Mirror listesi sabit bir mirror'a çevriliyor..."
-    printf 'Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch\n' > /etc/pacman.d/mirrorlist
-  fi
-
-  if out="$(pacman -Sy 2>&1)"; then return 0; fi
-  echo >&2
-  echo "HATA: Paket veritabanı eşitlenemedi. Kurulum bu yüzden başlayamaz." >&2
+  echo "error: pacman -Sy failed (horos-offline)" >&2
   tail -n 8 <<<"$out" | sed 's/^/  /' >&2
-  echo >&2
-  echo "Kontrol et: 'systemctl status pacman-init reflector', 'timedatectl', 'ping archlinux.org'" >&2
   return 1
 }
 
@@ -578,34 +553,42 @@ generate_config() { # $1: çıktı dosyası
   is_efi && efi=1
   compgen -G '/sys/class/net/*/wireless' >/dev/null && wifi=1
 
-  H_PROFILE="$profile" H_PDIR="$PROFILE_DIR" H_EXTRAS="$extras" \
-  H_REPO="$LIMON_REPO" H_DESKTOP="$desktop" H_LANG="$lang" \
+  H_EDITION="$edition" H_PDIR="$PROFILE_DIR" H_EXTRAS="$extras" \
+  H_LANG="$lang" \
   H_TZ="$timezone" H_KB="$kb" H_HOST="$hostname_v" H_DISK="$disk" H_BYTES="$disk_bytes" \
   H_SEC="$disk_sec" H_EFI="$efi" H_WIFI="$wifi" H_USER="$username" H_USERHASH="$user_hash" \
-  H_ADMIN="$user_admin" H_ROOTHASH="$root_hash" \
+  H_ADMIN="$user_admin" H_ROOTHASH="$root_hash" H_FIRSTBOOT="$firstboot" H_FBDIR="$FIRSTBOOT_DIR" \
   H_MODE="$disk_mode" H_PART_START="$partial_start" H_PART_SIZE="$partial_size" \
   H_ESP_DEV="${partial_esp:-$existing_esp}" H_ESP_START="$partial_esp_start" H_ESP_SIZE="$partial_esp_size" \
   H_ESP_FS="$partial_esp_fs" H_FSTYPE="$fs_type" H_SNAPSHOTS="$snapshots" \
-  H_SWAP="$swap_on" H_SWAP_MIB="$swap_mib" H_DRIVERS="$driver_pkgs" \
+  H_ENCRYPT="$encrypt" H_LUKSPASS="$luks_pass" H_SWAP="$swap_on" H_SWAP_MIB="$swap_mib" H_DRIVERS="$driver_pkgs" \
   python3 - "$1" <<'PY'
 import glob, json, os, shlex, shutil, sys, tempfile, uuid
+import base64
 
 E = os.environ
 out = sys.argv[1]
-profile, pdir, extras = E["H_PROFILE"], E["H_PDIR"], E["H_EXTRAS"]
-repo, desktop = E["H_REPO"], E["H_DESKTOP"]
+edition, pdir, extras = E["H_EDITION"], E["H_PDIR"], E["H_EXTRAS"]
 lang = E.get("H_LANG") or "en_US"
 enc = "UTF-8"
 username, user_hash, admin = E["H_USER"], E["H_USERHASH"], E["H_ADMIN"] == "1"
 root_hash = E["H_ROOTHASH"]
+firstboot = E.get("H_FIRSTBOOT") == "1" and not username
+fb_pkgs = sorted(glob.glob(os.path.join(E.get("H_FBDIR", ""), "plasma-setup-[0-9]*.pkg.tar.*"))) if firstboot else []
+if firstboot and not fb_pkgs:
+    sys.exit("error: no plasma-setup-*.pkg.tar.* in " + E.get("H_FBDIR", ""))
 swap_on = E["H_SWAP"] == "1"
 swap_mib = int(E["H_SWAP_MIB"] or 0)
 
 mode = E.get("H_MODE", "full")
+osp = "false" if mode in ("partial", "existing") else "true"
 fstype = E.get("H_FSTYPE") or "ext4"
 if fstype not in ("ext4", "btrfs"):
     fstype = "ext4"
 snapshots = E.get("H_SNAPSHOTS") == "1" and fstype == "btrfs"
+luks_pass = E.get("H_LUKSPASS", "")
+# Şifreleme archinstall tarafından yönetilir; "existing" (önceden bağlanmış) modda desteklenmez.
+encrypt = E.get("H_ENCRYPT") == "1" and bool(luks_pass) and mode != "existing"
 part_start = int(E.get("H_PART_START") or 0)
 part_size = int(E.get("H_PART_SIZE") or 0)
 esp_dev = E.get("H_ESP_DEV", "")
@@ -652,6 +635,19 @@ def write_cmd(src, dest, mode=None):
     return ":"
 
 
+def stage_tree(src, dest):
+    """Bir dizin ağacını hedef sistemde dest altına kopyalanmak üzere hazırlar."""
+    if not os.path.isdir(src):
+        return
+    for dirpath, _, names in os.walk(src):
+        rel = os.path.relpath(dirpath, src)
+        target_dir = dest if rel == "." else os.path.join(dest, rel)
+        if not names:
+            os.makedirs(staged(target_dir), exist_ok=True)
+        for name in sorted(names):
+            commands.append(write_cmd(os.path.join(dirpath, name), os.path.join(target_dir, name)))
+
+
 def add_post(cmd):
     post_actions.append(cmd)
     return ":"
@@ -674,7 +670,7 @@ def file_commands(root):
 efi = E["H_EFI"] == "1"
 disk_dev = E["H_DISK"]
 packages, services, commands = [], [], []
-for part in ("common", profile):
+for part in ("common", edition):
     root = os.path.join(pdir, part)
     packages += read_list(os.path.join(root, "packages"))
     services += read_list(os.path.join(root, "services"))
@@ -689,23 +685,13 @@ packages += E.get("H_DRIVERS", "").split()
 if E["H_WIFI"] == "1":
     packages.append("wpa_supplicant")
 
-# Masaüstü ortamı — yalnızca Workstation profilinde sorulur.
-# Ortak ses/görüntü paketleri: PipeWire ve Mesa.
-if desktop == "kde":
-    packages += ["plasma-meta", "plasma-login-manager", "konsole", "pipewire", "pipewire-pulse", "wireplumber", "mesa", "noto-fonts", "firefox"]
-    services += ["plasmalogin"]
-elif desktop == "gnome":
-    # "gnome" grubunu kuruyoruz. Tek fazlalık epiphany (GNOME Web); kurulumdan
-    # sonra kaldırıyoruz, böylece indirilmez ve Firefox varsayılan kalır.
-    packages += [
-        "gnome", "firefox", "gnome-tweaks", "pipewire", "pipewire-pulse",
-        "wireplumber", "mesa", "noto-fonts",
-    ]
-    commands.append("pacman -Rns --noconfirm epiphany >/dev/null 2>&1 || true")
-    services += ["gdm"]
+# KDE sürümü: paketler ve servis profiles/kde altından gelir; grafik hedefi varsayılan olur.
+commands.append("systemctl set-default graphical.target")
 
-if desktop:
-    commands.append("systemctl set-default graphical.target")
+# Multilib deposu (Steam/Wine için 32-bit lib32-* paketleri) soru sorulmadan açılır.
+# Yalnızca pacman.conf'ta açılır, paket kurulmaz; veritabanı ilk "pacman -Syu" ile inmiş olur.
+# Çevrimdışı kurulumda da çalışır (ağ gerekmez) ve zaten açıksa hiçbir şey değiştirmez.
+commands.append("sed -i '/^#\\[multilib\\]$/,/^#Include/ s/^#//' /etc/pacman.conf")
 
 # Btrfs ve anlık görüntü araçları. snapper/snap-pac/grub-btrfs resmi repo'ladır.
 if fstype == "btrfs":
@@ -713,11 +699,6 @@ if fstype == "btrfs":
     if snapshots:
         # inotify-tools: grub-btrfsd anlık görüntü dizinini izler (paket bağımlılığı değil).
         packages += ["snapper", "snap-pac", "grub-btrfs", "inotify-tools"]
-
-# Canlı ortamda kurulan ağ bağlantıları (Wi-Fi parolası dahil) hedef sisteme taşınır.
-for src in sorted(glob.glob("/etc/NetworkManager/system-connections/*")):
-    if os.path.isfile(src):
-        commands.append(write_cmd(src, "/etc/NetworkManager/system-connections/" + os.path.basename(src), "600"))
 
 # UFW: nftables yerine tek komutla yonetilen guvenlik duvari.
 # Kurulumda yalnizca kural dosyalari yazilir; "ufw enable" cagrilmaz, cunku
@@ -727,12 +708,16 @@ commands += [
     "ufw default deny incoming >/dev/null 2>&1 || true",
     "ufw default allow outgoing >/dev/null 2>&1 || true",
 ]
-if profile == "server":
-    # SSH sunucusu server profilinde etkin; portu acik birak.
-    commands.append("ufw allow 22/tcp >/dev/null 2>&1 || true")
+# SSH varsayılan olarak kapalı; gerekirse: sudo ufw allow 22/tcp
 
 # Hesaplar
-if username:
+if firstboot:
+    packages.append("sudo")
+    commands.append(
+        "echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-wheel "
+        "&& chmod 440 /etc/sudoers.d/10-wheel"
+    )
+elif username:
     grp = "-G wheel " if admin else ""
     commands.append(f"useradd -m {grp}-s /bin/zsh {username}")
     commands.append(f"echo '{username}:{user_hash}' | chpasswd -e")
@@ -771,10 +756,28 @@ if swap_on and swap_mib > 0:
         + "&& chmod 600 /swapfile && mkswap /swapfile "
         "&& (grep -q ' /swapfile ' /etc/fstab "
         "|| echo '/swapfile none swap defaults 0 0' >> /etc/fstab) "
-        "|| echo 'HorOS: UYARI: swapfile olusturulamadi'"
+        "|| echo 'error: swapfile setup failed'"
     )
+    zconf = staged("/etc/systemd/zram-generator.conf")
+    os.makedirs(os.path.dirname(zconf), exist_ok=True)
+    with open(zconf, "w", encoding="utf-8") as f:
+        f.write("[zram0]\nzram-size = min(ram / 2, 4096)\ncompression-algorithm = zstd\nswap-priority = 100\n")
+    sconf = staged("/etc/sysctl.d/99-horos-swap.conf")
+    os.makedirs(os.path.dirname(sconf), exist_ok=True)
+    with open(sconf, "w", encoding="utf-8") as f:
+        f.write("vm.swappiness = 100\nvm.page-cluster = 0\n")
 
 commands += [f"systemctl enable {s}" for s in services]
+
+# archinstall offline [horos-offline] pacman.conf -> target gets the original one.
+with open("/etc/pacman.conf", "rb") as f:
+    online_conf = base64.b64encode(f.read()).decode("ascii")
+commands.append("printf '%s' " + shlex.quote(online_conf) + " | base64 -d > /etc/pacman.conf")
+commands.append("sed -i '/^\\[options\\]/a NoExtract = usr/share/wallpapers/Next/* usr/share/plasma/look-and-feel/org.kde.oxygen/* usr/share/plasma/desktoptheme/oxygen/* usr/share/color-schemes/Oxygen* usr/share/icons/Oxygen_* usr/share/icons/KDE_Classic/* usr/share/sounds/[Oo]xygen* usr/lib/qt*/plugins/*[Oo]xygen*' /etc/pacman.conf")
+commands.append(
+    "pacman-key --init >/dev/null 2>&1 || true; "
+    "pacman-key --populate archlinux >/dev/null 2>&1 || true"
+)
 
 # Dil: archinstall /etc/locale.conf'u yazar; seçilen locale'u da üretiyoruz.
 locale = f"{lang}.{enc}"
@@ -818,11 +821,19 @@ esac
     with open(filt, "w", encoding="utf-8") as f:
         f.write("path /swapfile\n")
     commands += [
-        "snapper -c root create-config / >/dev/null 2>&1 || true",
-        "snapper -c home create-config /home >/dev/null 2>&1 || true",
-        "snapper -c root set-config TIMELINE_CREATE=yes TIMELINE_CLEANUP=yes >/dev/null 2>&1 || true",
-        "snapper -c home set-config TIMELINE_CREATE=yes TIMELINE_CLEANUP=yes >/dev/null 2>&1 || true",
-        "snapper -c root create -d 'HorOS ilk kurulum' >/dev/null 2>&1 || true",
+        "t=/usr/share/snapper/config-templates/default; [ -f $t ] || t=/etc/snapper/config-templates/default; "
+        "mkdir -p /etc/snapper/configs && cp $t /etc/snapper/configs/root "
+        "&& sed -i 's|^SUBVOLUME=.*|SUBVOLUME=\"/\"|' /etc/snapper/configs/root "
+        "&& sed -i 's|^SNAPPER_CONFIGS=.*|SNAPPER_CONFIGS=\"root\"|' /etc/conf.d/snapper "
+        "&& chmod 750 /.snapshots || echo 'error: snapper root config failed'",
+        "snapper --no-dbus -c home create-config /home >/dev/null 2>&1 || true",
+        "snapper --no-dbus -c root set-config TIMELINE_CREATE=yes TIMELINE_CLEANUP=yes TIMELINE_LIMIT_HOURLY=5 "
+        "TIMELINE_LIMIT_DAILY=7 TIMELINE_LIMIT_WEEKLY=0 TIMELINE_LIMIT_MONTHLY=3 TIMELINE_LIMIT_YEARLY=0 "
+        "NUMBER_LIMIT=10 NUMBER_LIMIT_IMPORTANT=5 >/dev/null 2>&1 || true",
+        "snapper --no-dbus -c home set-config TIMELINE_CREATE=yes TIMELINE_CLEANUP=yes TIMELINE_LIMIT_HOURLY=5 "
+        "TIMELINE_LIMIT_DAILY=7 TIMELINE_LIMIT_WEEKLY=0 TIMELINE_LIMIT_MONTHLY=3 TIMELINE_LIMIT_YEARLY=0 "
+        "NUMBER_LIMIT=10 NUMBER_LIMIT_IMPORTANT=5 >/dev/null 2>&1 || true",
+        "snapper --no-dbus -c root create -d 'HorOS ilk kurulum' >/dev/null 2>&1 || true",
         "mkdir -p /etc/default/grub-btrfs; "
         "grep -q '^GRUB_BTRFS_SUBMENUNAME=' /etc/default/grub-btrfs/config 2>/dev/null "
         "|| echo 'GRUB_BTRFS_SUBMENUNAME=\"HorOS anlik goruntuler\"' >> /etc/default/grub-btrfs/config; true",
@@ -832,18 +843,20 @@ esac
 # yalnızca UEFI fallback dosyası eksikse devreye girer (loader.conf kontrolü GRUB
 # kurulumunda hiçbir zaman doğru olmadığı için kaldırıldı).
 packages += ["grub"] + (["efibootmgr"] if efi else [])
+if encrypt:
+    packages.append("cryptsetup")
 if efi:
     efi_check = "/boot/EFI/BOOT/BOOTX64.EFI" if removable_efi else "/boot/EFI/GRUB/grubx64.efi"
     efi_flag = " --removable" if removable_efi else ""
     commands.append(
         f"[ -f {efi_check} ] || "
         "grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=HorOS"
-        + efi_flag + " || echo 'HorOS: UYARI: GRUB (UEFI) kurulamadi'; true"
+        + efi_flag + " || echo 'error: grub-install (UEFI) failed'; true"
     )
 else:
     commands.append(
         f"[ -f /boot/grub/i386-pc/core.img ] || grub-install --target=i386-pc {shlex.quote(disk_dev)} "
-        "|| echo 'HorOS: UYARI: GRUB (BIOS) kurulamadi'; true"
+        "|| echo 'error: grub-install (BIOS) failed'; true"
     )
 
 # Marka: kurulan sistemde os-release/issue ve önyükleyici menüsü "HorOS Linux" yazar
@@ -876,12 +889,12 @@ commands.append(
     "if [ -f /etc/default/grub ]; then mkdir -p /boot/grub; "
     "sed -i 's/^GRUB_DISTRIBUTOR=.*/GRUB_DISTRIBUTOR=\"HorOS\"/' /etc/default/grub; "
     "grep -q '^GRUB_DISTRIBUTOR=' /etc/default/grub || echo 'GRUB_DISTRIBUTOR=\"HorOS\"' >> /etc/default/grub; "
-    "sed -i 's/^GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/' /etc/default/grub; "
+    f"sed -i 's/^GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER={osp}/' /etc/default/grub; "
     "grep -q '^GRUB_DISABLE_OS_PROBER=' /etc/default/grub "
-    "|| echo 'GRUB_DISABLE_OS_PROBER=false' >> /etc/default/grub; "
-    "sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash plymouth.use-simpledrm=1\"/' /etc/default/grub; "
+    f"|| echo 'GRUB_DISABLE_OS_PROBER={osp}' >> /etc/default/grub; "
     "grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub "
-    "|| echo 'GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash plymouth.use-simpledrm=1\"' >> /etc/default/grub; "
+    "|| echo 'GRUB_CMDLINE_LINUX_DEFAULT=\"\"' >> /etc/default/grub; "
+    "sed -i -E '/^GRUB_CMDLINE_LINUX_DEFAULT=/{ s/ ?\\bquiet\\b//; s/ ?\\bsplash\\b//; s/ ?plymouth\\.use-simpledrm=1//; s/\"$/ quiet splash plymouth.use-simpledrm=1\"/ }' /etc/default/grub; "
     "grub-mkconfig -o /boot/grub/grub.cfg; "
     "sed -i -e 's#HorOS GNU/Linux#HorOS Linux#g' -e 's#Arch Linux#HorOS Linux#g' "
     "-e '/echo.*Loading Linux/d' -e '/echo.*Loading initial ramdisk/d' /boot/grub/grub.cfg; "
@@ -897,27 +910,11 @@ commands.append(
 
 # Marka varlıkları: uygulama simgesi, Yardım menüsündeki site kısayolu ve duvar kağıtları.
 icon_src = "/usr/share/horos/branding/horos-icon.png"
-# GDM kare uygulama simgesini olduğu gibi gösterir; giriş ekranı için transparan
-# yatay logo'nun kırpılıp küçültülmüş hâlini kullanıyoruz.
-login_logo_src = "/usr/share/horos/branding/horos-login-logo.png"
-if not os.path.isfile(login_logo_src):
-    login_logo_src = "/usr/share/horos/branding/logo.png"
 wall_dir = "/usr/share/backgrounds/horos"   # live ve hedef sistemde ayni yol
-# Sunucu profilinde masaustu ortami yok; duvar kagitlarini hedefe kopyalamak
-# ve GNOME/KDE listelerine kaydetmek gereksiz yere kurulumu buyutuyor.
-if profile == "server":
-    wallpapers = []
-    wall_src = ""
-else:
-    wallpapers = sorted(
-        p for p in glob.glob(os.path.join(wall_dir, "*"))
-        if os.path.isfile(p) and os.path.splitext(p)[1].lower() in (".jpg", ".jpeg", ".png", ".webp")
-    )
-    # Varsayilan: horos-wallpaper-NN serisinin ilk gorseli (diger ek gorseller
-    # listeye girer ama varsayilan olarak secilmez).
-    branded = [p for p in wallpapers if os.path.basename(p).startswith("horos-wallpaper-")]
-    wall_src = branded[0] if branded else (wallpapers[0] if wallpapers else "")
-wall_dest = wall_src
+wallpapers = sorted(
+    p for p in glob.glob(os.path.join(wall_dir, "*"))
+    if os.path.isfile(p) and os.path.splitext(p)[1].lower() in (".jpg", ".jpeg", ".png", ".webp")
+)
 if os.path.isfile(icon_src):
     commands.append(write_cmd(icon_src, "/usr/share/pixmaps/horos.png", "644"))
     commands.append(write_cmd(icon_src, "/usr/share/icons/hicolor/512x512/apps/horos.png", "644"))
@@ -934,33 +931,10 @@ if os.path.isfile(icon_src):
         "rm -f /usr/share/desktop-directories/horos-project.directory "
         "/etc/xdg/menus/applications-merged/horos.menu; true"
     )
-    # GDM giriş ekranındaki Arch logosunu HorOS logosuyla değiştir.
-    # Arch, varsayılanı /usr/share/gdm/greeter-dconf-defaults içinde tutar;
-    # system-db:gdm katmanı onu geçersiz kılar.
-    commands.append(write_cmd(login_logo_src, "/usr/share/pixmaps/horos-logo.png", "644"))
-    commands.append(write_text("/etc/dconf/profile/gdm",
-                               "user-db:user\n"
-                               "system-db:gdm\n"
-                               "file-db:/usr/share/gdm/greeter-dconf-defaults\n") + "; true")
-    commands.append(write_text("/etc/dconf/db/gdm.d/02-logo",
-                               "[org/gnome/login-screen]\n"
-                               "logo='/usr/share/pixmaps/horos-logo.png'\n") + "; true")
-    if os.path.isfile(wall_src):
-        # GDM arka planını da HorOS duvar kağıdına çek (gri varsayılanı kaldır).
-        commands.append(write_text("/etc/dconf/db/gdm.d/03-wallpaper",
-                                   "[org.gnome.desktop.background]\n"
-                                   f"picture-uri='file://{wall_dest}'\n"
-                                   f"picture-uri-dark='file://{wall_dest}'\n") + "; true")
     add_post("arch-chroot \"$HOROS_ROOT\" dconf update >/dev/null 2>&1 || true")
     add_post("arch-chroot \"$HOROS_ROOT\" gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true")
-# /usr/share/backgrounds/horos icindeki tum gorselleri once hedef sisteme kopyalar,
-# sonra GNOME ve KDE'nin "Arka plan" secenek listelerine kaydeder. Kanonik dosyalar
-# olmadan XML'deki yollar bos onizlemeye yol acardi.
+# Sources stay on the live ISO; the target gets them only under /usr/share/wallpapers.
 if wallpapers:
-    def xml_escape(value):
-        return (value.replace("&", "&amp;").replace("<", "&lt;")
-                     .replace(">", "&gt;").replace('"', "&quot;"))
-
     def wp_label(path):
         label = os.path.splitext(os.path.basename(path))[0]
         label = label.replace("-", " ").replace("_", " ").title()
@@ -973,35 +947,6 @@ if wallpapers:
         slug = "".join(c if c.isalnum() else "-" for c in value).strip("-").lower()
         return slug or "horos"
 
-    # Her gorseli bir kez /usr/share/backgrounds/horos/ altına yaz. KDE paketleri
-    # ve GNOME listesi bu dosyalari gosterecek; ek kopya olmasin diye sembolik bag kullanilir.
-    for path in wallpapers:
-        name = os.path.basename(path)
-        commands.append(write_cmd(path, os.path.join(wall_dir, name), "644"))
-
-    gnome_xml = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">',
-        '<wallpapers>',
-    ]
-    for path in wallpapers:
-        gnome_xml += [
-            '  <wallpaper deleted="false">',
-            f'    <name>{xml_escape(wp_label(path))}</name>',
-            f'    <filename>{path}</filename>',
-            '    <options>zoom</options>',
-            '    <shade_type>solid</shade_type>',
-            '    <pcolor>#000000</pcolor>',
-            '    <scolor>#000000</scolor>',
-            '  </wallpaper>',
-        ]
-    gnome_xml += ['</wallpapers>', '']
-    commands.append(
-        "mkdir -p /usr/share/gnome-background-properties && "
-        + write_text("/usr/share/gnome-background-properties/horos.xml", "\n".join(gnome_xml))
-        + " || true"
-    )
-
     for path in wallpapers:
         name = os.path.basename(path)
         stem = os.path.splitext(name)[0]
@@ -1013,10 +958,7 @@ if wallpapers:
         else:
             pkg = "horos-" + wp_slug(stem)
         image_dir = f"/usr/share/wallpapers/{pkg}/contents/images"
-        canonical = os.path.join(wall_dir, name)
-        image_file = f"{image_dir}/{name}"
-        alias_file = f"{image_dir}/1920x1080{ext}"
-        shot_file = f"/usr/share/wallpapers/{pkg}/contents/screenshot{ext}"
+        commands.append(write_cmd(path, f"{image_dir}/1920x1080{ext}", "644"))
         meta = {
             "KPackageStructure": "Plasma/Wallpaper",
             "KPlugin": {
@@ -1029,36 +971,17 @@ if wallpapers:
             "ServiceTypes": ["Plasma/Wallpaper"],
             "X-KDE-PlasmaImageWallpaper-AccentColor": "#FCC41D",
         }
-        commands.append(" && ".join([
-            f"mkdir -p {shlex.quote(image_dir)}",
-            f"ln -sfn {shlex.quote(canonical)} {shlex.quote(image_file)}",
-            f"ln -sfn {shlex.quote(canonical)} {shlex.quote(alias_file)}",
-            f"ln -sfn {shlex.quote(canonical)} {shlex.quote(shot_file)}",
-            write_text(f"/usr/share/wallpapers/{pkg}/metadata.json",
-                       json.dumps(meta, indent=4, ensure_ascii=False) + "\n"),
-        ]) + " || true")
+        write_text(f"/usr/share/wallpapers/{pkg}/metadata.json",
+                   json.dumps(meta, indent=4, ensure_ascii=False) + "\n")
 
-if os.path.isfile(wall_src):
-    # GNOME: sistem geneli varsayılan arka plan (kullanıcı özel ayarı yoksa geçerli).
-    commands.append(
-        "mkdir -p /usr/share/glib-2.0/schemas && "
-        + write_text("/usr/share/glib-2.0/schemas/90_horos_wallpaper.gschema.override",
-                     "[org.gnome.desktop.background]\n"
-                     f"picture-uri='file://{wall_dest}'\n"
-                     f"picture-uri-dark='file://{wall_dest}'\n"
-                     "picture-options='zoom'\n")
-        + " || true"
-    )
-    # Schema dosyasi staging uzerinden kurulumdan sonra kopyalanir; derlemeyi
-    # post-actions icinde yapmak zorundayiz (eski chroot komutu dosya henuz
-    # yokken calisir, eksik gschemas.compiled uretirdi).
-    add_post("arch-chroot \"$HOROS_ROOT\" glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true")
-    # KDE Plasma: plasma-org.kde.plasma.desktop-appletsrc dosyasini URETMIYORUZ.
-    # Bu dosya hem masaustu hem panel containments'larini icerir; sadece duvar
-    # kagidi icin kisitli bir dosya yazarsak Plasma paneli (ust/cubuk) hic olusturmaz.
-    # Duvar kagitlari /usr/share/wallpapers altina kuruluyor; kullanici secim listesinde
-    # gorunur. Varsayilan KDE duvar kagidini zorla ayarlamak icin ilk giriste
-    # plasma-apply-wallpaperimage kullanilabilir; ama panel konfigini bozmamakoncecilik.
+theme_script = "/usr/local/lib/horos/apply-theme.sh"
+if os.path.isfile(staged(theme_script)):
+    add_post("arch-chroot \"$HOROS_ROOT\" bash " + theme_script
+             + " || echo 'error: apply-theme.sh failed'")
+
+# KDE Plasma: plasma-org.kde.plasma.desktop-appletsrc dosyasini URETMIYORUZ; panel
+# ve masaustu yerlesimini Plasma kendi ilk giriste olusturur. Duvar kagitlari
+# /usr/share/wallpapers altina paket olarak kurulur ve secim listesinde gorunur.
 
 # Kali tarzi gecmis onerileri (zsh-autosuggestions) icin zsh yapilandirmasi.
 # Yeni kullanicilar /etc/skel uzerinden, mevcut root ve kullanici ev dizinleri
@@ -1112,7 +1035,7 @@ if snapshots:
     commands.append(
         "if [ -f /etc/mkinitcpio.conf ]; then "
         "grep -qE 'HOOKS=\\([^)]*\\bgrub-btrfs-overlayfs\\b' /etc/mkinitcpio.conf "
-        "|| sed -i -E 's/(HOOKS=\\([^)]*\\))/\\1 grub-btrfs-overlayfs/' /etc/mkinitcpio.conf; "
+        "|| sed -i -E 's/(HOOKS=\\([^)]*)\\)/\\1 grub-btrfs-overlayfs)/' /etc/mkinitcpio.conf; "
         "fi; true"
     )
 
@@ -1124,28 +1047,56 @@ packages += ["python", "python-pip", "git"]
 # install.sh'in varsayılanı "all" olduğu için temel kurulumda bile --extras'ı açıkça geçir.
 # extras boşsa "--extras=" (boş değer) temel bağımlılıkları kurar; değerler sabit listeden gelir.
 extra_arg = " --extras=" + extras
-repo_q = shlex.quote(repo)
+offline_limon_src = "/usr/share/horos/offline/limon"
+offline_wheels = "/usr/share/horos/offline/wheels"
 
 
 def limon_install(home, label, owner=""):
     """limon'u verilen ev dizinine kurar; owner verilirse dosyalar o kullanıcıya geçer."""
     d = shlex.quote(home + "/.limon")
     h = shlex.quote(home)
-    cmd = (f"git clone --depth 1 {repo_q} {d} "
-           f"&& (cd {d} && HOME={h} SHELL=/bin/bash bash install.sh{extra_arg})")
+    venv = shlex.quote(home + "/.limon/.venv")
+    pkg = shlex.quote(home + "/.limon" + (f"[{extras}]" if extras else ""))
+    pip = f"{venv}/bin/python -m pip install --no-index --find-links {shlex.quote(offline_wheels)}"
+    cmd = (
+        f"rm -rf {d} && cp -a {shlex.quote(offline_limon_src)} {d} "
+        f"&& python3 -m venv {venv} "
+        f"&& {pip} setuptools wheel "
+        f"&& {pip} --no-build-isolation {pkg} "
+        f"&& mkdir -p {h}/.local/bin "
+        f"&& ln -sf {venv}/bin/limon {h}/.local/bin/limon"
+    )
     if owner:
         o = shlex.quote(owner)
-        # chroot root olarak çalışır: klon, venv ve ~/.local kullanıcının olmalı.
         cmd += (f" && (chown -R {o}:{o} {d} {h}/.local; "
                 f"chown -f {o}:{o} {h}/.bashrc {h}/.bash_profile {h}/.profile || true)")
-    return (cmd + f" || echo 'HorOS: UYARI: limon {label} icin kurulamadi. "
-            f"Sonra: git clone {repo} ~/.limon && cd ~/.limon && bash install.sh{extra_arg}'; true")
+    return cmd + f" || echo 'error: limon ({label}) install from ISO failed'; true"
 
 
-commands.append(limon_install("/root", "root"))
-if username:
-    # Normal kullanıcı girişinde `limon` komutunun bulunması için asıl kurulum bu.
-    commands.append(limon_install(f"/home/{username}", username, username))
+stage_tree(offline_limon_src, "/usr/share/horos/offline/limon")
+for wheel in sorted(glob.glob(os.path.join(offline_wheels, "*.whl"))):
+    commands.append(write_cmd(wheel, "/usr/share/horos/offline/wheels/" + os.path.basename(wheel)))
+for home, label, owner in [("/root", "root", "")] + (
+    [(f"/home/{username}", username, username)] if username else []
+):
+    add_post("arch-chroot \"$HOROS_ROOT\" bash -c " + shlex.quote(limon_install(home, label, owner)))
+
+if firstboot:
+    fb_dest = "/var/cache/horos/firstboot"
+    for pkgfile in fb_pkgs:
+        commands.append(write_cmd(pkgfile, fb_dest + "/" + os.path.basename(pkgfile)))
+    add_post("arch-chroot \"$HOROS_ROOT\" bash -c " + shlex.quote(
+        "pacman -U --noconfirm --needed " + fb_dest + "/plasma-setup-*.pkg.tar.* "
+        "&& systemd-sysusers && systemctl enable plasma-setup.service "
+        "|| echo 'error: pacman -U plasma-setup failed'; "
+        "rm -rf " + fb_dest
+    ))
+    cmd_path = staged("/usr/local/lib/horos/limon-install.cmd")
+    os.makedirs(os.path.dirname(cmd_path), exist_ok=True)
+    with open(cmd_path, "w", encoding="utf-8") as f:
+        f.write(limon_install("/home/@U@", "@U@", "@U@"))
+    add_post("arch-chroot \"$HOROS_ROOT\" systemctl enable horos-first-user.path horos-first-user.service "
+             ">/dev/null 2>&1 || echo 'error: systemctl enable horos-first-user failed'")
 
 # Disk düzeni: UEFI için ESP + ext4 kök; BIOS için FAT32 /boot (boot bayraklı) + ext4 kök.
 # "full" modu diski tamamen siler. "partial" modu mevcut bölümleri korur ve yalnızca
@@ -1240,9 +1191,18 @@ config = {
         }
     ),
 }
+if encrypt and parts:
+    # Kök bölüm (listenin sonuncusu) LUKS ile şifrelenir; /boot (FAT) açık kalır.
+    config["disk_encryption"] = {"encryption_type": "luks", "partitions": [parts[-1]["obj_id"]]}
 fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     json.dump(config, f, indent=2, ensure_ascii=False)
+if encrypt:
+    # Parola ayrı bir creds dosyasında (0600) archinstall'a verilir; kurulum bitince silinir.
+    # Anahtar adı archinstall sürümüne göre değişebildiği için ikisi de yazılır (biri yok sayılır).
+    cfd = os.open(out + ".creds", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(cfd, "w", encoding="utf-8") as f:
+        json.dump({"!encryption-password": luks_pass, "encryption_password": luks_pass}, f)
 
 # Rastgele staging yollari bash'a config'in yanisindaki kucuk meta dosyasiyla aktarilir.
 fd = os.open(out + ".branding", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -1256,182 +1216,262 @@ os.chmod(POST, 0o755)
 PY
 }
 
+# ---------------------------------------------------------------- hedef sistemi bağlama
+# Şifreli kök: parola yalnızca bellekte (luks_pass); biz açtığımız eşleşmeler bitince kapatılır.
+# Sonuç LUKS_DEV'e yazılır (alt kabukta çağrılırsa LUKS_OPENED kaybolur, eşleşme kapatılamaz).
+luks_open() { # $1 bölüm  (archinstall'ın açık bıraktığı eşleşme varsa onu kullanır)
+  local part="$1" name="horos-root"
+  LUKS_DEV="$(lsblk -lnpo NAME,TYPE "$part" 2>/dev/null | awk '$2=="crypt"{print $1; exit}')"
+  [[ -n "$LUKS_DEV" ]] && return 0
+  printf '%s' "$luks_pass" | cryptsetup open --type luks --key-file=- "$part" "$name" >/dev/null 2>&1 || return 1
+  LUKS_OPENED+=("$name")
+  LUKS_DEV="/dev/mapper/$name"
+}
+
+luks_close_all() {
+  local n
+  for n in "${LUKS_OPENED[@]:-}"; do
+    [[ -n "$n" ]] || continue
+    cryptsetup close "$n" 2>/dev/null || true
+  done
+  LUKS_OPENED=()
+}
+
+# İçinde /etc/horos-install-target olan bölümü bulur (çift sistemde başka Linux olabilir).
+# Sonuç: ROOT_PART (diskteki bölüm) ve ROOT_DEV (bağlanacak aygıt; şifreliyse /dev/mapper/...).
+find_target_root() { # $1 geçici bağlama dizini
+  local m="$1" p dev parts=()
+  ROOT_PART=""; ROOT_DEV=""
+  mapfile -t parts < <(lsblk -lnpo NAME,TYPE "$disk" 2>/dev/null | awk '$2=="part"{print $1}')
+  for p in "${parts[@]}"; do
+    dev="$p"
+    if [[ "$(lsblk -no FSTYPE "$p" 2>/dev/null | head -n1)" == crypto_LUKS ]]; then
+      (( encrypt )) || continue
+      luks_open "$p" || continue
+      dev="$LUKS_DEV"
+    fi
+    if mount_root_part "$dev" "$m" ro 2>/dev/null; then
+      if [[ -f "$m/etc/fstab" && -d "$m/usr" && -f "$m/etc/horos-install-target" ]]; then
+        ROOT_PART="$p"; ROOT_DEV="$dev"
+      fi
+      umount "$m" 2>/dev/null || true
+    fi
+    [[ -n "$ROOT_PART" ]] && return 0
+  done
+  return 1
+}
+
+# Çekirdeğin durduğu önyükleme bölümünü (FAT) bulur; yoksa boş döner (/boot kökün içindedir).
+find_boot_part() {
+  local p t fst found=""
+  t="$(mktemp -d /tmp/horos-bootscan.XXXXXX)"
+  while read -r p; do
+    [[ "$p" == "$ROOT_PART" ]] && continue
+    fst="$(lsblk -no FSTYPE "$p" 2>/dev/null | head -n1)"
+    [[ "$fst" == vfat ]] || continue
+    if mount -o ro "$p" "$t" 2>/dev/null; then
+      [[ -f "$t/vmlinuz-linux" ]] && found="$p"
+      umount "$t" 2>/dev/null || true
+    fi
+    [[ -n "$found" ]] && break
+  done < <(lsblk -lnpo NAME,TYPE "$disk" 2>/dev/null | awk '$2=="part"{print $1}')
+  rmdir "$t" 2>/dev/null || true
+  printf '%s' "$found"
+}
+
+# Kökü ve önyükleme bölümünü bağlar. Btrfs'te /home ve /var ayrı alt birimdir: dosyalar
+# oraya yazılmazsa açılışta üstleri örtülür (kullanıcının .zshrc'si gibi). Önyükleme
+# bölümü bağlı değilse initramfs kök içindeki boş /boot'a yazılır ve ESP'dekine dokunulmaz.
+mount_target_tree() { # $1 dizin, $2 ro|rw
+  local m="$1" opt="${2:-rw}" fst sv bootp
+  mount_root_part "$ROOT_DEV" "$m" "$opt" 2>/dev/null || return 1
+  fst="$(lsblk -no FSTYPE "$ROOT_DEV" 2>/dev/null | head -n1)"
+  if [[ "$fst" == btrfs && "$opt" == rw ]]; then
+    for sv in home var; do
+      mkdir -p "$m/$sv"
+      mount -o "rw,compress=zstd,subvol=@$sv" "$ROOT_DEV" "$m/$sv" 2>/dev/null || true
+    done
+  fi
+  bootp="$(find_boot_part)"
+  if [[ -n "$bootp" ]]; then
+    mkdir -p "$m/boot" 2>/dev/null || true
+    mount -o "$opt" "$bootp" "$m/boot" 2>/dev/null || return 1
+  fi
+  return 0
+}
+
+luks_tune() {
+  local m f rc=0
+  m="$(mktemp -d /tmp/horos-luks.XXXXXX)"
+  if ! find_target_root "$m"; then
+    rmdir "$m" 2>/dev/null || true; luks_close_all
+    echo "error: no LUKS root on $disk" >&2
+    return 1
+  fi
+  rmdir "$m" 2>/dev/null || true
+  luks_close_all
+  f="$(mktemp /tmp/horos-luks.XXXXXX)" || return 1
+  printf '%s' "$luks_pass" > "$f"
+  trace cryptsetup luksChangeKey --iter-time 2000 "$ROOT_PART"
+  cryptsetup luksChangeKey --iter-time 2000 --key-file "$f" "$ROOT_PART" "$f" || rc=$?
+  rm -f "$f"
+  (( rc == 0 )) || echo "error: cryptsetup luksChangeKey --iter-time 2000 $ROOT_PART failed" >&2
+  return "$rc"
+}
+
 # Marka dosyalarini archinstall config'ine base64 olarak gommek yerine live
 # sistemde hazirladik; kurulum bitince kok bolumu yazilabilir baglayip cp -a ile
-# hedef sisteme kopyalariz. Boylece kurulum logunda base64 yigitlari akmz.
+# hedef sisteme kopyalariz. Boylece kurulum logunda base64 yigitlari akmaz.
 apply_branding() {
   local staging="${BRAND_STAGE:-}" post="${BRAND_POST:-}"
-  local m p root="" rc=0 attempt ids=""
-  local parts=()
+  local m rc=0 attempt ids=""
   [[ -n "$staging" && -d "$staging" ]] || { rm -f "$post"; return 0; }
 
   echo
-  echo "HorOS marka dosyalari yerlestiriliyor..."
   udevadm settle 2>/dev/null || true
   release_target || true
 
-  mapfile -t parts < <(lsblk -lnpo NAME,TYPE "$disk" 2>/dev/null | awk '$2=="part"{print $1}')
   m="$(mktemp -d /tmp/horos-brand.XXXXXX)"
   MOUNT_DIRS+=("$m")
-  for p in "${parts[@]}"; do
-    mount_root_part "$p" "$m" ro 2>/dev/null || continue
-    # Cift sistemde baska Linux kurulu olabilir; yalnizca kendi isaretimizi tasiyan
-    # bolum hedefimizdir (ilk eslesme degil, kesin eslesme).
-    if [[ -f "$m/etc/fstab" && -d "$m/usr" && -f "$m/etc/horos-install-target" ]]; then
-      root="$p"
-    fi
-    umount "$m" 2>/dev/null || true
-    [[ -n "$root" ]] && break
-  done
-  if [[ -z "$root" ]]; then
-    echo "${R}UYARI:${N} kok bolum bulunamadi, marka dosyalari kopyalanamadi."
+  if ! find_target_root "$m"; then
+    echo "error: no HorOS root filesystem on $disk" >&2
     rmdir "$m" 2>/dev/null || true
-    forget_mount "$m"
+    forget_mount "$m"; luks_close_all
     rm -rf "$staging" "$post"
     BRAND_STAGE=""; BRAND_POST=""
     return 1
   fi
 
+  rc=1
   for attempt in 1 2 3; do
     umount -R "$m" 2>/dev/null || true
-    if mount_root_part "$root" "$m" rw 2>/dev/null; then rc=0; break; fi
-    rc=1; sleep 1
+    if mount_target_tree "$m" rw; then rc=0; break; fi
+    sleep 1
   done
   if (( rc != 0 )); then
-    echo "${R}UYARI:${N} kok bolum ($root) yazilabilir baglanamadi."
+    echo "error: mount -o rw $ROOT_DEV $m failed" >&2
+    umount -R "$m" 2>/dev/null || true
     rmdir "$m" 2>/dev/null || true
-    forget_mount "$m"
+    forget_mount "$m"; luks_close_all
     rm -rf "$staging" "$post"
     BRAND_STAGE=""; BRAND_POST=""
     return 1
   fi
 
+  trace cp -a "$staging/." "$m/"
   cp -a "$staging/." "$m/" || rc=1
 
   # staging dosyalari cp -a ile root:root gelir. GNOME dconf ve KDE ayarlari
   # kullanici yazamazsa reboot'ta varsayilana doner; ev dizinini burada, dis
   # chroot'a gerek kalmadan ve sonucunu kontrol ederek duzeltiyoruz.
   if [[ -n "${username:-}" && -d "$m/home/$username" ]]; then
-    # Live ISO /etc/passwd'inde hedef kullanici yok; "chown nar:nar" invalid user
+    # Live ISO /etc/passwd'inde hedef kullanici yok; \"chown nar:nar\" invalid user
     # olur. Hedefin passwd dosyasindan sayisal UID/GID alip onu kullaniyoruz.
     ids="$(awk -F: -v u="$username" '$1==u {print $3 ":" $4; exit}' "$m/etc/passwd" 2>/dev/null)"
     if [[ -n "$ids" ]]; then
+      trace chown -R "$ids" "$m/home/$username"
       if ! chown -R "$ids" "$m/home/$username" 2>/dev/null; then
-        echo "${R}UYARI:${N} $username ev dizininin sahipligi duzeltilemedi; masaustu ayarlari kaybolabilir."
+        echo "error: chown -R $ids $m/home/$username failed" >&2
         rc=1
       fi
     else
-      echo "${R}UYARI:${N} $username hedef passwd'de bulunamadi; ev dizini sahipligi duzeltilemedi."
+      echo "error: $username not in $m/etc/passwd" >&2
       rc=1
     fi
   fi
 
   if [[ -f "$post" ]]; then
-    HOROS_ROOT="$m" bash "$post" || true
+    HOROS_ROOT="$m" bash -x "$post" || true
   fi
-  umount "$m" 2>/dev/null || rc=1
+  umount -R "$m" 2>/dev/null || umount -Rl "$m" 2>/dev/null || rc=1
   rmdir "$m" 2>/dev/null || true
-  forget_mount "$m"
+  forget_mount "$m"; luks_close_all
   rm -rf "$staging" "$post"
   BRAND_STAGE=""; BRAND_POST=""
-  (( rc == 0 )) && echo "${G}Marka dosyalari kuruldu.${N}"
   return "$rc"
 }
 
 # Kurulum bitince diski salt-okunur bağlayıp çekirdek, initramfs ve önyükleyici dosyalarını arar.
+# Şifreleme açıksa kökün gerçekten LUKS olduğunu ve önyüklemede çözülebileceğini de denetler.
 verify_boot() {
-  local m mount_err rc attempt efi=0 parts=() boot root problems=()
+  local m efi=0 rc=1 attempt fst initfiles problems=() notes=()
   is_efi && efi=1
 
   # archinstall'in chroot'unda açılan swapfile live ortamda hâlâ aktif kalabilir.
-  # Swap'i önce kapatıp /mnt'i güvenle boşaltıyoruz (ayrıntı: release_target).
   udevadm settle 2>/dev/null || true
   release_target || true
 
-  mapfile -t parts < <(lsblk -lnpo NAME,TYPE "$disk" 2>/dev/null | awk '$2=="part"{print $1}')
-  local min_parts=1
-  [[ "$disk_mode" == "full" ]] && min_parts=2
-  if (( ${#parts[@]} < min_parts )); then
-    echo "${R}UYARI:${N} $disk üzerinde beklenen bölümler bulunamadı."; return 1
-  fi
   m="$(mktemp -d /tmp/horos-verify.XXXXXX)"
   MOUNT_DIRS+=("$m")
-  mount_err="$(mktemp /tmp/horos-verify-mount.XXXXXX)"
-
-  if [[ "$disk_mode" != "full" ]]; then
-    # Kısmi/mevcut bölüm kurulumunda bölüm sırası değişir; kökü ve boot'u içeriğinden bul.
-    local p candidate=""
-    for p in "${parts[@]}"; do
-      mount_root_part "$p" "$m" ro 2>/dev/null || continue
-      if [[ -d "$m/EFI" || -f "$m/grub/grub.cfg" ]]; then candidate="$p"; fi
-      umount "$m" 2>/dev/null || true
-      [[ -n "$candidate" ]] && break
-    done
-    boot="$candidate"
-    root=""
-    for p in "${parts[@]}"; do
-      mount_root_part "$p" "$m" ro 2>/dev/null || continue
-      # marka dosyalarini kopyaladigimiz kok bolum; baska Linux'a ait olabilir.
-      if [[ -f "$m/etc/fstab" && -d "$m/usr" && -f "$m/etc/horos-install-target" ]]; then
-        root="$p"
-      fi
-      umount "$m" 2>/dev/null || true
-      [[ -n "$root" ]] && break
-    done
-    if [[ -z "$root" ]]; then
-      echo "${R}UYARI:${N} HorOS kok bolumu bulunamadi; önyükleme doğrulanamadi."
-      rm -f "$mount_err"; rmdir "$m" 2>/dev/null || true
-      forget_mount "$m"
-      return 1
-    fi
-    [[ -z "$boot" ]] && boot="$root"
-  else
-    # Tam disk modunda ilk bölüm /boot, son bölüm kök.
-    boot="${parts[0]}"; root="${parts[-1]}"
+  if ! find_target_root "$m"; then
+    echo "error: no HorOS root filesystem on $disk" >&2
+    rmdir "$m" 2>/dev/null || true
+    forget_mount "$m"; luks_close_all
+    return 1
   fi
 
   # Bölüm tablosu/udev birkaç saniye gecikebiliyor; kısa bir retry yeterli.
-  rc=1
   for attempt in 1 2 3; do
     swapoff -a 2>/dev/null || true
     umount -R "$m" 2>/dev/null || true
-    if mount_root_part "$root" "$m" ro 2>"$mount_err"; then rc=0; break; fi
+    if mount_target_tree "$m" ro; then rc=0; break; fi
     sleep 1
   done
   if (( rc != 0 )); then
-    echo "${R}UYARI:${N} kök bölüm ($root) bağlanamadı: $(tr '\n' ' ' < "$mount_err")"
-    rm -f "$mount_err"; rmdir "$m" 2>/dev/null || true
-    forget_mount "$m"
+    echo "error: mount -o ro $ROOT_DEV $m failed" >&2
+    umount -R "$m" 2>/dev/null || true
+    rmdir "$m" 2>/dev/null || true
+    forget_mount "$m"; luks_close_all
     return 1
   fi
 
-  [[ -d "$m/boot" ]] || mkdir -p "$m/boot" 2>/dev/null || problems+=("boot dizini oluşturulamadı")
-  if [[ -n "$boot" && "$boot" != "$root" ]]; then
-    mount -o ro "$boot" "$m/boot" 2>/dev/null || problems+=("boot bölümü ($boot) bağlanamadı")
-  fi
-  compgen -G "$m/boot/vmlinuz-*" >/dev/null || problems+=("çekirdek yok (/boot/vmlinuz-*)")
-  compgen -G "$m/boot/initramfs-*.img" >/dev/null || problems+=("initramfs yok (/boot/initramfs-*.img)")
+  compgen -G "$m/boot/vmlinuz-*" >/dev/null || problems+=("missing /boot/vmlinuz-*")
+  compgen -G "$m/boot/initramfs-*.img" >/dev/null || problems+=("missing /boot/initramfs-*.img")
   [[ -f "$m/boot/grub/grub.cfg" || -f "$m/boot/loader/loader.conf" ]] \
-    || problems+=("önyükleyici yapılandırması yok (grub.cfg)")
+    || problems+=("missing /boot/grub/grub.cfg")
   if (( efi )); then
-    find "$m/boot/EFI" -iname '*.efi' 2>/dev/null | grep -q . || problems+=("EFI önyükleyici dosyası yok")
+    find "$m/boot/EFI" -iname '*.efi' 2>/dev/null | grep -q . || problems+=("missing /boot/EFI/*/*.efi")
   else
-    [[ -f "$m/boot/grub/i386-pc/core.img" ]] || problems+=("GRUB (BIOS) core.img yok")
+    [[ -f "$m/boot/grub/i386-pc/core.img" ]] || problems+=("missing /boot/grub/i386-pc/core.img")
   fi
 
-  umount -R "$m" 2>/dev/null || true
-  swapoff -a 2>/dev/null || true
-  rm -f "$mount_err"
-  rmdir "$m" 2>/dev/null || true
-  forget_mount "$m"
+  if (( encrypt )); then
+    fst="$(lsblk -no FSTYPE "$ROOT_PART" 2>/dev/null | head -n1)"
+    [[ "$fst" == crypto_LUKS ]] || problems+=("$ROOT_PART: TYPE is not crypto_LUKS")
+    grep -qE 'cryptdevice=|rd\.luks' "$m/boot/grub/grub.cfg" 2>/dev/null \
+      || problems+=("no cryptdevice=/rd.luks in /boot/grub/grub.cfg")
+    initfiles="$(lsinitcpio "$m/boot/initramfs-linux.img" 2>/dev/null || true)"
+    grep -q cryptsetup <<<"$initfiles" \
+      || problems+=("no cryptsetup in /boot/initramfs-linux.img")
+  fi
+  if (( firstboot )); then
+    [[ -f "$m/usr/lib/systemd/system/plasma-setup.service" || -f "$m/etc/systemd/system/plasma-setup.service" ]] \
+      || problems+=("missing /usr/lib/systemd/system/plasma-setup.service")
+    compgen -G "$m/etc/systemd/system/*.wants/plasma-setup.service" >/dev/null \
+      || problems+=("plasma-setup.service is not enabled")
+  fi
+  if command -v lsinitcpio >/dev/null 2>&1; then
+    initfiles="${initfiles:-$(lsinitcpio "$m/boot/initramfs-linux.img" 2>/dev/null || true)}"
+    grep -q 'plymouth/themes/horos/horos.plymouth' <<<"$initfiles" \
+      || notes+=("no plymouth/themes/horos in /boot/initramfs-linux.img")
+  fi
 
+  umount -R "$m" 2>/dev/null || umount -Rl "$m" 2>/dev/null || true
+  swapoff -a 2>/dev/null || true
+  rmdir "$m" 2>/dev/null || true
+  forget_mount "$m"; luks_close_all
+
+  if (( ${#notes[@]} > 0 )); then
+    echo "${Y}warning:${N}"
+    printf '  - %s\n' "${notes[@]}"
+  fi
   if (( ${#problems[@]} > 0 )); then
-    echo "${R}Önyükleme doğrulaması başarısız:${N}"
+    echo "${R}error:${N} boot check failed"
     printf '  - %s\n' "${problems[@]}"
-    echo "Kayıt: /var/log/archinstall/install.log"
+    echo "log: /var/log/archinstall/install.log"
     return 1
   fi
-  echo "${G}Önyükleme doğrulandı:${N} çekirdek, initramfs ve önyükleyici yerinde."
+  echo "${G}ok:${N} /boot/vmlinuz-linux /boot/initramfs-linux.img /boot/grub/grub.cfg$( ((encrypt)) && echo ' luks')"
   return 0
 }
 
@@ -1439,11 +1479,8 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
   local missing=()
   [[ -z "$disk" ]] && missing+=("Kurulum hedefi")
   [[ "$disk_mode" == "existing" && -z "$existing_part" ]] && missing+=("Formatlanacak bölüm")
+  (( encrypt )) && [[ -z "$luks_pass" ]] && missing+=("Disk şifreleme parolası")
   admin_ok || missing+=("Yönetici hesap (kullanıcı oluştur veya root parolası belirle)")
-  if [[ -z "$DRYRUN" ]]; then
-    echo "Ağ denetleniyor..."
-    if have_net; then net_state="Bağlı"; else net_state="Bağlı değil"; missing+=("İnternet bağlantısı (Ağ adımından bağlantıyı kur)"); fi
-  fi
   if (( ${#missing[@]} > 0 )); then
     echo
     echo "${R}Önce tamamlanması gerekenler:${N}"
@@ -1454,8 +1491,7 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
 
   echo
   echo "${Y}Kurulacak sistem${N}"
-  echo "  Profil      : $(profile_title "$profile")"
-  echo "  Masaüstü    : $(desktop_label)"
+  echo "  Sürüm       : $(edition_title "$edition")"
   if [[ "$disk_mode" == "partial" ]]; then
     echo "  Disk        : $disk ($(human_size "$disk_bytes")) — ${G}${partial_size} MiB alan, mevcut bölümler korunur${N}"
   elif [[ "$disk_mode" == "existing" ]]; then
@@ -1464,19 +1500,24 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
     echo "  Disk        : $disk ($(human_size "$disk_bytes")) — ${R}TÜM VERİLER SİLİNECEK${N}"
   fi
   echo "  Dosya sistemi: $fs_type$([[ "$fs_type" == "btrfs" ]] && [[ "$snapshots" == 1 ]] && echo ' + snapper/grub-btrfs')"
+  echo "  Şifreleme   : $( ((encrypt)) && echo 'LUKS (her açılışta parola sorar)' || echo 'kapalı')"
   echo "  Takas       : $(swap_label)"
   echo "  Sürücüler   : $driver_note"
   echo "  Önyükleme   : $(is_efi && echo UEFI || echo BIOS)"
   echo "  Makine adı  : $hostname_v   Saat dilimi: $timezone   Klavye: $kb   Dil: $lang.UTF-8"
-  echo "  Kullanıcı   : ${username:-yok}$( ((user_admin)) && [[ -n "$username" ]] && echo ' (sudo)')   Root: $([[ -n "$root_hash" ]] && echo parolalı || echo kilitli)"
+  if (( firstboot )); then
+    echo "  Kullanıcı   : ilk açılışta Plasma Setup ile oluşturulacak   Root: kilitli"
+  else
+    echo "  Kullanıcı   : ${username:-yok}$( ((user_admin)) && [[ -n "$username" ]] && echo ' (sudo)')   Root: $([[ -n "$root_hash" ]] && echo parolalı || echo kilitli)"
+  fi
   echo "  limon       : $(limon_label)"
   echo
   local cfg paths
   cfg="$(mktemp --suffix=.json /tmp/horos-archinstall.XXXXXX)"
   CFG="$cfg"; BRAND_META="$cfg.branding"; BRAND_STAGE=""; BRAND_POST=""
   if ! generate_config "$cfg"; then
-    echo "HATA: yapılandırma üretilemedi." >&2
-    rm -f "$cfg" "$BRAND_META"; CFG=""; BRAND_META=""
+    echo "error: generate_config failed" >&2
+    rm -f "$cfg" "$cfg.creds" "$BRAND_META"; CFG=""; BRAND_META=""
     return 1
   fi
   # Python rastgele staging yollari uretir; onlari config'in yanisindaki
@@ -1487,7 +1528,7 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
   fi
 
   if [[ -n "$DRYRUN" ]]; then
-    echo "DRYRUN: yapılandırma yazıldı, kurulum yapılmadı: $cfg"
+    echo "dryrun: $cfg"
     rm -f "$BRAND_META"
     CFG=""; BRAND_META=""
     return 0
@@ -1495,33 +1536,41 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
 
   echo
   prepare_pacman || {
-    rm -f "$cfg" "$BRAND_META"; CFG=""; BRAND_META=""
+    restore_online_pacman_conf
+    rm -f "$cfg" "$cfg.creds" "$BRAND_META"; CFG=""; BRAND_META=""
     rm -rf "$BRAND_STAGE"; rm -f "$BRAND_POST"
     BRAND_STAGE=""; BRAND_POST=""
     return 1
   }
   if ! release_target; then
-    echo "${R}HATA:${N} /mnt kapatılamadı; archinstall hedefi kullanamaz." >&2
+    echo "${R}error:${N} umount -R /mnt failed" >&2
     findmnt -R /mnt 2>/dev/null || true
-    rm -rf "$BRAND_STAGE"; rm -f "$BRAND_POST" "$BRAND_META" "$CFG"
+    restore_online_pacman_conf
+    rm -rf "$BRAND_STAGE"; rm -f "$BRAND_POST" "$BRAND_META" "$CFG" "$CFG.creds"
     BRAND_STAGE=""; BRAND_POST=""; BRAND_META=""; CFG=""
     return 1
   fi
   if [[ "$disk_mode" == "existing" ]]; then
     if ! prepare_existing_target "$existing_part" "$existing_esp"; then
       release_target || true
-      rm -rf "$BRAND_STAGE"; rm -f "$BRAND_POST" "$BRAND_META" "$CFG"
+      restore_online_pacman_conf
+      rm -rf "$BRAND_STAGE"; rm -f "$BRAND_POST" "$BRAND_META" "$CFG" "$CFG.creds"
       BRAND_STAGE=""; BRAND_POST=""; BRAND_META=""; CFG=""
       return 1
     fi
   fi
 
   echo
-  echo "Kurulum başlıyor..."
   local rc=0 brand_rc=0 boot_rc=0
-  archinstall --config "$cfg" --silent || rc=$?
-  rm -f "$cfg" "$BRAND_META"; CFG=""; BRAND_META=""
+  local -a arch_args=(--config "$cfg" --silent --offline --skip-ntp --skip-wkd)
+  # Şifreleme parolası ayrı, 0600 bir creds dosyasında verilir (config içinde değil).
+  [[ -f "$cfg.creds" ]] && arch_args+=(--creds "$cfg.creds")
+  trace archinstall "${arch_args[@]}"
+  archinstall "${arch_args[@]}" || rc=$?
+  restore_online_pacman_conf
+  rm -f "$cfg" "$cfg.creds" "$BRAND_META"; CFG=""; BRAND_META=""
   if (( rc == 0 )); then
+    (( encrypt )) && { luks_tune || true; }
     apply_branding || brand_rc=$?
     echo
     verify_boot || boot_rc=$?

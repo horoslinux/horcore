@@ -1,0 +1,27 @@
+pkgname=plasma-setup
+pkgver=6.8.0
+pkgrel=1
+pkgdesc='KDE Plasma first-boot setup wizard (user account, language, keyboard, time zone)'
+arch=(x86_64)
+url='https://invent.kde.org/plasma/plasma-setup'
+license=(GPL-2.0-or-later LGPL-2.0-or-later)
+depends=(gcc-libs glibc kauth kconfig kcoreaddons ki18n kpackage kscreen kwindowsystem
+         plasma-desktop plasma-workspace qt6-base qt6-declarative qt6-svg)
+makedepends=(cmake extra-cmake-modules gettext git pkgconf)
+options=(!debug)
+source=("git+https://invent.kde.org/plasma/plasma-setup.git#tag=v$pkgver")
+sha256sums=(SKIP)
+
+build() {
+  cmake -B build -S plasma-setup \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    -DLOGIN_DEFS_PATH=/etc/login.defs
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

@@ -32,7 +32,6 @@ iptables
 xdg-utils
 wpa_supplicant
 iw
-reflector
 openssh
 sudo
 nano
@@ -59,3 +58,5 @@ e2fsprogs
 btrfs-progs
 parted
 gptfdisk
+# LUKS disk şifreleme (installer ve archinstall)
+cryptsetup

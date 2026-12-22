@@ -1,0 +1,27 @@
+# KDE sürümüne özel paketler (ortak paketler ../common/packages içinde)
+plasma-meta
+plasma-login-manager
+konsole
+dolphin
+pipewire
+pipewire-pulse
+wireplumber
+mesa
+noto-fonts
+noto-fonts-emoji
+noto-fonts-cjk
+firefox
+bluez
+bluez-utils
+# Temel KDE uygulamaları ve yazıcı/güç profili desteği
+kate
+ark
+gwenview
+spectacle
+unzip
+7zip
+xdg-user-dirs
+cups
+print-manager
+power-profiles-daemon
+papirus-icon-theme

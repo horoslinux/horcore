@@ -1,0 +1,9 @@
+[Unit]
+Description=HorOS first user setup trigger
+
+[Path]
+PathChanged=/etc/plasma-setup-done
+Unit=horos-first-user.service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+# KDE sürümünde açılan servisler
+plasmalogin.service
+bluetooth.service
+cups.socket
+power-profiles-daemon.service

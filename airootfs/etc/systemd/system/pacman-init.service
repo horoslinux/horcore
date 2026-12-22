@@ -1,7 +1,6 @@
 [Unit]
 Description=HorOS: initialize pacman keyring
 After=systemd-random-seed.service
-Before=reflector.service
 
 [Service]
 Type=oneshot

@@ -11,25 +11,25 @@ for arg in "$@"; do
     --clean) clean=1 ;;
     --keep)  clean=0 ;;
     -h|--help)
-      echo "Kullanım: sudo ./build.sh [--keep|--clean]"
-      echo "  --clean  work/ dizinini sil (varsayılan)"
-      echo "  --keep   work/ dizinini koru (hızlı yeniden derleme)"
+      echo "usage: sudo ./build.sh [--keep|--clean]"
+      echo "  --clean         rm -rf work/ (default)"
+      echo "  --keep          keep work/"
       exit 0
       ;;
     *)
-      echo "Bilinmeyen seçenek: $arg" >&2
+      echo "error: unknown option: $arg" >&2
       exit 1
       ;;
   esac
 done
 
 if [[ $EUID -ne 0 ]]; then
-  echo "Build için root yetkisi gerekiyor: sudo $0" >&2
+  echo "error: must be root: sudo $0" >&2
   exit 1
 fi
 
 if ! command -v mkarchiso >/dev/null; then
-  echo "mkarchiso bulunamadı. Kur: pacman -S archiso" >&2
+  echo "error: mkarchiso: command not found (pacman -S archiso)" >&2
   exit 1
 fi
 
@@ -38,58 +38,101 @@ fi
 WANTS="$ROOT/airootfs/etc/systemd/system/multi-user.target.wants"
 mkdir -p "$WANTS"
 link() { rm -f "$WANTS/$1"; ln -s "$2" "$WANTS/$1"; }
-link NetworkManager.service /usr/lib/systemd/system/NetworkManager.service
-link reflector.service      /usr/lib/systemd/system/reflector.service
+rm -f "$WANTS/NetworkManager.service" "$WANTS/reflector.service"
 link pacman-init.service    /etc/systemd/system/pacman-init.service
 
 # Kurulum arayüzü dosyaları (getty drop-in'i bunları doğrudan çalıştırır).
 BIN_DIR="$ROOT/airootfs/usr/local/bin"
 for script in horos horos-installer-tui horos-installer-core horos-tui-theme; do
   if [[ ! -f "$BIN_DIR/$script" ]]; then
-    echo "HATA: Eksik kurulum betiği: $BIN_DIR/$script" >&2
+    echo "error: missing $BIN_DIR/$script" >&2
     exit 1
   fi
 done
 chmod +x "$BIN_DIR/horos" "$BIN_DIR/horos-installer-tui"
 
+EDITION_FILE="$ROOT/airootfs/usr/share/horos/edition"
+EDITION="$(head -n1 "$EDITION_FILE" 2>/dev/null || true)"
+if [[ -z "$EDITION" || ! -f "$ROOT/airootfs/usr/share/horos/profiles/$EDITION/packages" ]]; then
+  echo "error: bad edition in $EDITION_FILE: '${EDITION:-}'" >&2
+  exit 1
+fi
+
+FIRSTBOOT_DST="$ROOT/airootfs/usr/share/horos/firstboot"
+if ! bash "$ROOT/make-plasma-setup.sh"; then
+  echo "warning: make-plasma-setup.sh failed" >&2
+fi
+if ! compgen -G "$FIRSTBOOT_DST/plasma-setup-[0-9]*.pkg.tar.*" >/dev/null; then
+  echo "error: no plasma-setup-*.pkg.tar.* in $FIRSTBOOT_DST" >&2
+  exit 1
+fi
+echo "plasma-setup: $(basename "$(ls "$FIRSTBOOT_DST"/plasma-setup-[0-9]*.pkg.tar.* | head -n1)")"
+
+# Çevrimdışı kurulum: ISO'ya tam paket deposu + limon kaynağı/tekerlekleri.
+# İlk derlemede depo yoksa birkaç GB indirilir.
+OFFLINE_SRC="$ROOT/offline"
+OFFLINE_DST="$ROOT/airootfs/usr/share/horos/offline"
+rm -rf "$OFFLINE_DST"
+if [[ ! -f "$OFFLINE_SRC/repo/horos-offline.db" \
+   || ! -f "$OFFLINE_SRC/limon/pyproject.toml" ]] \
+   || ! compgen -G "$OFFLINE_SRC/wheels/*.whl" >/dev/null; then
+  echo "+ bash $ROOT/make-offline-repo.sh"
+  bash "$ROOT/make-offline-repo.sh"
+fi
+for required in \
+  "$OFFLINE_SRC/repo/horos-offline.db" \
+  "$OFFLINE_SRC/limon/pyproject.toml"; do
+  if [[ ! -e "$required" ]]; then
+    echo "error: missing $required (sudo ./make-offline-repo.sh)" >&2
+    exit 1
+  fi
+done
+shopt -s nullglob
+offline_wheels=("$OFFLINE_SRC/wheels"/*.whl)
+if (( ${#offline_wheels[@]} == 0 )); then
+  echo "error: no wheels in $OFFLINE_SRC/wheels (sudo ./make-offline-repo.sh --refresh)" >&2
+  exit 1
+fi
+echo "+ cp -a $OFFLINE_SRC/{repo,limon,wheels} $OFFLINE_DST/"
+mkdir -p "$OFFLINE_DST"
+cp -a "$OFFLINE_SRC/repo" "$OFFLINE_SRC/limon" "$OFFLINE_SRC/wheels" "$OFFLINE_DST/"
+# ISO oluşturulduktan sonra (veya hata/iptalde) kaynak ağacını şişirmemek için sil.
+trap 'rm -rf "$OFFLINE_DST"' EXIT
+
 # BIOS menü arka planı (syslinux/archiso_head.cfg).
 if [[ ! -f "$ROOT/syslinux/splash.png" ]]; then
-  echo "HATA: Eksik BIOS menü arka planı: $ROOT/syslinux/splash.png" >&2
+  echo "error: missing $ROOT/syslinux/splash.png" >&2
   exit 1
 fi
 
 # Marka varlıkları (kurulan sisteme de kopyalanır).
 BRAND_ICON="$ROOT/airootfs/usr/share/horos/branding/horos-icon.png"
-BRAND_LOGIN_LOGO="$ROOT/airootfs/usr/share/horos/branding/horos-login-logo.png"
 WALLPAPER_DIR="$ROOT/airootfs/usr/share/backgrounds/horos"
-for brand_file in "$BRAND_ICON" "$BRAND_LOGIN_LOGO"; do
-  if [[ ! -f "$brand_file" ]]; then
-    echo "HATA: Marka dosyası eksik: $brand_file" >&2
-    echo "      Dosyayı airootfs/usr/share/horos/branding/ altına koy." >&2
-    exit 1
-  fi
-done
+if [[ ! -f "$BRAND_ICON" ]]; then
+  echo "error: missing $BRAND_ICON" >&2
+  exit 1
+fi
 # Kurulan sistemde geçmişten öneri (zsh-autosuggestions) için kabuk dosyası.
 ZSHRC_SRC="$ROOT/airootfs/usr/share/horos/dotfiles/zshrc"
 if [[ ! -f "$ZSHRC_SRC" ]]; then
-  echo "HATA: Eksik zsh yapılandırması: $ZSHRC_SRC" >&2
+  echo "error: missing $ZSHRC_SRC" >&2
   exit 1
 fi
 # Installer bu dosyayı kurulan sistemin kullanıcılarına kopyalar.
 FASTFETCH_SRC="$ROOT/airootfs/usr/share/horos/dotfiles/fastfetch.jsonc"
 if [[ ! -f "$FASTFETCH_SRC" ]]; then
-  echo "HATA: Eksik fastfetch yapılandırması: $FASTFETCH_SRC" >&2
+  echo "error: missing $FASTFETCH_SRC" >&2
   exit 1
 fi
 shopt -s nullglob
 wallpapers=("$WALLPAPER_DIR"/horos-wallpaper-*.jpg)
 if (( ${#wallpapers[@]} == 0 )); then
-  echo "HATA: Duvar kağıdı bulunamadı: $WALLPAPER_DIR" >&2
+  echo "error: no wallpapers in $WALLPAPER_DIR" >&2
   exit 1
 fi
 for wallpaper in "${wallpapers[@]}"; do
   if [[ ! -s "$wallpaper" ]]; then
-    echo "HATA: Boş duvar kağıdı: $wallpaper" >&2
+    echo "error: empty file: $wallpaper" >&2
     exit 1
   fi
 done
@@ -102,12 +145,12 @@ PLYMOUTH_THEME="$ROOT/airootfs/usr/share/plymouth/themes/horos"
 if [[ ! -f "$PLYMOUTH_CONF" || ! -f "$PLYMOUTH_THEME/horos.plymouth" \
    || ! -f "$PLYMOUTH_THEME/watermark.png" || ! -f "$PLYMOUTH_THEME/lock.png" \
    || ! -f "$PLYMOUTH_THEME/box.png" ]]; then
-  echo "HATA: Plymouth yapılandırması veya tema dosyaları eksik." >&2
+  echo "error: missing plymouth config or theme files" >&2
   exit 1
 fi
 throbbers=("$PLYMOUTH_THEME"/throbber-*.png)
 if (( ${#throbbers[@]} != 36 )); then
-  echo "HATA: 36 spinner karesi bekleniyor, ${#throbbers[@]} bulundu: $PLYMOUTH_THEME" >&2
+  echo "error: expected 36 throbber frames, found ${#throbbers[@]} in $PLYMOUTH_THEME" >&2
   exit 1
 fi
 # Splash, TUI çizilene kadar açık kalır; bu override'lar olmadan Plymouth
@@ -116,7 +159,7 @@ for plymouth_dropin in \
   "$ROOT/airootfs/etc/systemd/system/plymouth-quit.service.d/10-horos.conf" \
   "$ROOT/airootfs/etc/systemd/system/plymouth-quit-wait.service.d/10-horos.conf"; do
   if [[ ! -f "$plymouth_dropin" ]]; then
-    echo "HATA: Eksik Plymouth geçiş birimi: $plymouth_dropin" >&2
+    echo "error: missing $plymouth_dropin" >&2
     exit 1
   fi
 done
@@ -130,19 +173,18 @@ ln -sfn /usr/share/horos/branding/horos-icon.png "$ROOT/airootfs/usr/share/pixma
 # mkarchiso work/ içindeki adımları önbelleğe alır ve profil değişikliklerini
 # sessizce atlayabilir. Varsayılan olarak temiz başla; --keep ile koru.
 if (( clean )); then
-  echo "Eski build artıkları siliniyor: $ROOT/work"
+  echo "+ rm -rf $ROOT/work"
   rm -rf "$ROOT/work"
-else
-  echo "work/ korunuyor (--keep); profil değişiklikleri atlanabilir."
 fi
 
 mkdir -p "$ROOT/out" "$ROOT/work"
+echo "+ mkarchiso -v -w $ROOT/work -o $ROOT/out $ROOT"
 mkarchiso -v -w "$ROOT/work" -o "$ROOT/out" "$ROOT"
 
 shopt -s nullglob
 isos=("$ROOT"/out/*.iso)
 if (( ${#isos[@]} == 0 )); then
-  echo "HATA: out/ içinde ISO bulunamadı." >&2
+  echo "error: no ISO in $ROOT/out" >&2
   exit 1
 fi
 iso="$(find "${isos[@]}" -printf '%T@ %p\n' | sort -rn | head -n1 | cut -d' ' -f2-)"
@@ -160,11 +202,10 @@ if [[ -n "$initramfs" ]] && command -v lsinitcpio >/dev/null; then
     'usr/share/plymouth/themes/horos/throbber-0001.png' \
     'usr/share/plymouth/themes/horos/throbber-0036.png'; do
     if ! grep -qF "$required" <<<"$initramfs_files"; then
-      echo "HATA: Plymouth dosyası initramfs'te yok: $required" >&2
+      echo "error: $required not in $initramfs" >&2
       exit 1
     fi
   done
 fi
 
-echo
-echo "Tamamlandı: $iso"
+echo "$iso"

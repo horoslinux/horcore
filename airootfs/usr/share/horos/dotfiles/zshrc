@@ -44,6 +44,9 @@ horos_precmd() { vcs_info }
 setopt PROMPT_SUBST
 PROMPT='%F{2}%n%f@%F{4}%m%f:%F{214}%~%f${vcs_info_msg_0_} %(?.%F{214}.%F{196})%#%f '
 
+# limon ve diğer kullanıcı komutları (~/.local/bin) yeni kabuklarda bulunsun.
+export PATH="$HOME/.local/bin:$PATH"
+
 # --- Eklentiler ------------------------------------------------------------
 # autosuggestions önce, syntax-highlighting her zaman en sonda yüklenir.
 ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'

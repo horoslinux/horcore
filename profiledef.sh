@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
-iso_name="horos"
+iso_name="horos-kde"
 iso_label="HOROS_$(date +%Y%m)"
 iso_publisher="HorOS Linux"
-iso_application="HorOS Linux Live/Install"
+iso_application="HorOS Linux KDE Live/Install"
 iso_version="$(date +%Y.%m.%d)"
 install_dir="horos"
 buildmodes=('iso')
@@ -20,6 +20,7 @@ file_permissions=(
   ["/etc/sudoers.d/10-wheel"]="0:0:440"
   ["/root"]="0:0:750"
   ["/usr/local/bin/horos"]="0:0:755"
+  ["/usr/share/horos/profiles/kde/files/usr/local/bin/horos-first-user-setup"]="0:0:755"
   ["/usr/local/bin/horos-installer-core"]="0:0:644"
   ["/usr/local/bin/horos-installer-tui"]="0:0:755"
   ["/usr/local/bin/horos-tui-theme"]="0:0:644"

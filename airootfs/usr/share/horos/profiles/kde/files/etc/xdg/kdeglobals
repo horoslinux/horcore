@@ -1,0 +1,6 @@
+[Icons]
+Theme=Papirus-Dark
+
+[KDE]
+LookAndFeelPackage=org.horos.desktop
+widgetStyle=Breeze

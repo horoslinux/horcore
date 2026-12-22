@@ -28,10 +28,9 @@ horos_theme
 result_menu() { # $1 mesaj; whiptail yoksa/iptal edilirse 1 döner
   local msg="$1" a
   command -v whiptail >/dev/null 2>&1 || return 1
-  a="$(whiptail --title "HorOS Kurulumu" --menu "$msg" 17 72 5 \
+  a="$(whiptail --title "HorOS Kurulumu" --menu "$msg" 16 72 4 \
     "r" "Yeniden başlat" \
     "t" "Tekrar dene" \
-    "n" "Ağ ayarlarını aç (nmtui)" \
     "k" "Kapat" \
     "s" "Kabuk" 3>&1 1>&2 2>&3)" || return 1
   a="${a#\"}"; a="${a%\"}"
@@ -49,7 +48,7 @@ while true; do
   elif (( rc == 130 )); then
     msg="Kurulum iptal edildi."
   elif (( rc == 99 )); then
-    msg="Kurulum için bazı bilgiler eksik.\nAğ, hedef disk ve yönetici hesabını denetleyip tekrar dene."
+    msg="Kurulum için bazı bilgiler eksik.\nHedef disk ve seçenekleri denetleyip tekrar dene."
   else
     msg="Kurulum tamamlanmadı (kod: $rc)."
   fi
@@ -57,14 +56,13 @@ while true; do
   if ! a="$(result_menu "$msg")"; then
     echo
     echo -e "$msg"
-    echo "  [Enter] Yeniden başlat   [t] Tekrar dene   [n] Ağ   [k] Kapat   [s] Kabuk"
+    echo "  [Enter] Yeniden başlat   [t] Tekrar dene   [k] Kapat   [s] Kabuk"
     read -rp "> " a || { sleep 1; continue; }
   fi
 
   case "${a,,}" in
     ""|r) systemctl reboot ;;
     t)    continue ;;
-    n)    nmtui || true ;;
     k)    systemctl poweroff ;;
     s|shell) bash ;;   # çıkınca kurulum yeniden açılır
   esac
