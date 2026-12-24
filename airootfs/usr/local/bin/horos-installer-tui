@@ -132,8 +132,8 @@ step_disk() {
 
   while true; do
     pm="$(pick --radiolist "Bölümleme yöntemi:" 16 80 3 \
-      "full"     "Tüm diski sil ve otomatik bölümlendir" on \
-      "partial"  "Mevcut bölümleri koru, boş alana kur" off \
+      "full"     "Tüm diski sil ve otomatik bölümlendir" off \
+      "partial"  "Mevcut bölümleri koru, boş alana kur" on \
       "existing" "Mevcut bölümü kullan (FORMATLANIR — diğerleri korunur)" off)" || abort
 
     if [[ "$pm" == "partial" ]]; then
@@ -186,7 +186,7 @@ step_disk() {
         break
       fi
       continue
-    else
+    elif [[ "$pm" == "full" ]]; then
       disk_mode="full"
       partial_start=0; partial_size=0
       partial_esp=""; partial_esp_start=0; partial_esp_size=0; partial_esp_fs="fat32"
