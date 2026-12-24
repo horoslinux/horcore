@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Limon
+GenericName=AI Assistant
+GenericName[tr]=Yapay zekâ asistanı
+Comment=Open the Limon command-line assistant
+Comment[tr]=Limon komut satırı asistanını aç
+Exec=/usr/local/bin/limon
+Icon=org.horos.Limon
+Terminal=true
+Categories=Utility;
+Keywords=AI;Assistant;Limon;
+StartupNotify=false

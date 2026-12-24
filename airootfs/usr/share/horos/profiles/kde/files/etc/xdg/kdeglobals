@@ -4,3 +4,8 @@ Theme=Papirus-Dark
 [KDE]
 LookAndFeelPackage=org.horos.desktop
 widgetStyle=Breeze
+DefaultDarkLookAndFeel=org.horos.desktop
+DefaultLightLookAndFeel=org.kde.breeze.desktop
+
+[General]
+ColorScheme=HorOS

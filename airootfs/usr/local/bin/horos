@@ -14,6 +14,7 @@ fi
 printf '\e[?25h'   # imleci görünür yap
 
 INSTALLER="/usr/local/bin/horos-installer-tui"
+RESULT_LOG="/var/log/horos-install-result.log"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 THEME_LIB="${HOROS_THEME_LIB:-$SCRIPT_DIR/horos-tui-theme}"
@@ -28,7 +29,7 @@ horos_theme
 result_menu() { # $1 mesaj; whiptail yoksa/iptal edilirse 1 döner
   local msg="$1" a
   command -v whiptail >/dev/null 2>&1 || return 1
-  a="$(whiptail --title "HorOS Kurulumu" --menu "$msg" 16 72 4 \
+  a="$(whiptail --title "HorOS Kurulumu" --menu "$msg" 22 78 4 \
     "r" "Yeniden başlat" \
     "t" "Tekrar dene" \
     "k" "Kapat" \
@@ -39,6 +40,7 @@ result_menu() { # $1 mesaj; whiptail yoksa/iptal edilirse 1 döner
 }
 
 while true; do
+  : > "$RESULT_LOG" || true
   "$INSTALLER"
   rc=$?
 
@@ -51,6 +53,33 @@ while true; do
     msg="Kurulum için bazı bilgiler eksik.\nHedef disk ve seçenekleri denetleyip tekrar dene."
   else
     msg="Kurulum tamamlanmadı (kod: $rc)."
+    case "$rc" in
+      10) msg+="\nAşama: kurulum yapılandırması." ;;
+      11) msg+="\nAşama: paket hazırlığı." ;;
+      12) msg+="\nAşama: hedef bağlamaları kapatma." ;;
+      13) msg+="\nAşama: mevcut bölümü hazırlama." ;;
+      14) msg+="\nAşama: boş alan planı değişti veya artık geçersiz." ;;
+      15) msg+="\nAşama: hedef disk kayboldu veya boyutu değişti." ;;
+      20) msg+="\nAşama: Archinstall başarısız." ;;
+      21) msg+="\nAşama: HorOS dosyalarını uygulama." ;;
+      22) msg+="\nAşama: Plasma Setup başlatma hazırlığı. Günlüğü kontrol et." ;;
+      23) msg+="\nAşama: HorOS duvar kâğıdı veya Plasma aracı eksik." ;;
+      25) msg+="\nAşama: Limon sistem kurulumu başarısız. Günlüğü kontrol et." ;;
+      24) msg+="\nAşama: Papirus-Dark veya Plasma ikon aracı eksik." ;;
+      31) msg+="\nAşama: kurulu HorOS kökü bulunamadı." ;;
+      32) msg+="\nAşama: kurulu bölümler bağlanamadı." ;;
+      33) msg+="\nAşama: çekirdek dosyası eksik." ;;
+      34) msg+="\nAşama: initramfs dosyası eksik." ;;
+      35) msg+="\nAşama: Plasma ilk kurulum servisi." ;;
+      36) msg+="\nAşama: önyükleyici dosyaları." ;;
+      37) msg+="\nAşama: diğer açılış kontrolleri." ;;
+      *) msg+="\nAşama: beklenmeyen kurulum hatası." ;;
+    esac
+    if [[ -s "$RESULT_LOG" ]]; then
+      details="$(tail -n 6 "$RESULT_LOG" | sed ':a;N;$!ba;s/\n/\\n/g')"
+      msg+="\n\n$details"
+    fi
+    msg+="\n\nAyrıntılar: $RESULT_LOG\nArchinstall: /var/log/archinstall/install.log"
   fi
 
   if ! a="$(result_menu "$msg")"; then

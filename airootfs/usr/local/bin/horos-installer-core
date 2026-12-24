@@ -737,7 +737,7 @@ commands += [
 
 # Hesaplar
 if firstboot:
-    packages.append("sudo")
+    packages += ["sudo", "plasma-setup"]
     commands.append(
         "echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-wheel "
         "&& chmod 440 /etc/sudoers.d/10-wheel"
@@ -1063,64 +1063,34 @@ if snapshots:
         "fi; true"
     )
 
-# AI-native varsayılan: limon tabanı her kuruluma gelir; extras yalnızca provider SDK'ları ekler.
-# install.sh kaynak ağacın içinde çalışır (pip install -e .), bu yüzden depoyu klonlayıp içinden çalıştırırız.
-# Betik HOME'a göre kurulum yapar: ~/.limon/.venv ve ~/.local/bin/limon. Bu yüzden root
-# İÇİN DE, kurulum sırasında oluşturulan normal kullanıcı İÇİN DE ayrıca çalıştırılmalı.
-packages += ["python", "python-pip", "git"]
-# install.sh'in varsayılanı "all" olduğu için temel kurulumda bile --extras'ı açıkça geçir.
-# extras boşsa "--extras=" (boş değer) temel bağımlılıkları kurar; değerler sabit listeden gelir.
-extra_arg = " --extras=" + extras
+# Limon hedef sisteme tek bir ortak sanal ortam olarak kurulur.
+packages += ["python", "python-pip"]
 offline_limon_src = "/usr/share/horos/offline/limon"
 offline_wheels = "/usr/share/horos/offline/wheels"
-
-
-def limon_install(home, label, owner=""):
-    """limon'u verilen ev dizinine kurar; owner verilirse dosyalar o kullanıcıya geçer."""
-    d = shlex.quote(home + "/.limon")
-    h = shlex.quote(home)
-    venv = shlex.quote(home + "/.limon/.venv")
-    pkg = shlex.quote(home + "/.limon" + (f"[{extras}]" if extras else ""))
-    pip = f"{venv}/bin/python -m pip install --no-index --find-links {shlex.quote(offline_wheels)}"
-    cmd = (
-        f"rm -rf {d} && cp -a {shlex.quote(offline_limon_src)} {d} "
-        f"&& python3 -m venv {venv} "
-        f"&& {pip} setuptools wheel "
-        f"&& {pip} --no-build-isolation {pkg} "
-        f"&& mkdir -p {h}/.local/bin "
-        f"&& ln -sf {venv}/bin/limon {h}/.local/bin/limon"
-    )
-    if owner:
-        o = shlex.quote(owner)
-        cmd += (f" && (chown -R {o}:{o} {d} {h}/.local; "
-                f"chown -f {o}:{o} {h}/.bashrc {h}/.bash_profile {h}/.profile || true)")
-    return cmd + f" || echo 'error: limon ({label}) install from ISO failed'; true"
-
 
 stage_tree(offline_limon_src, "/usr/share/horos/offline/limon")
 for wheel in sorted(glob.glob(os.path.join(offline_wheels, "*.whl"))):
     commands.append(write_cmd(wheel, "/usr/share/horos/offline/wheels/" + os.path.basename(wheel)))
-for home, label, owner in [("/root", "root", "")] + (
-    [(f"/home/{username}", username, username)] if username else []
-):
-    add_post("arch-chroot \"$HOROS_ROOT\" bash -c " + shlex.quote(limon_install(home, label, owner)))
+
+limon_package = offline_limon_src + (f"[{extras}]" if extras else "")
+limon_command = (
+    "umask 022 && python3 -m venv /opt/horos/limon "
+    "&& /opt/horos/limon/bin/python -m pip install --no-index "
+    f"--find-links {shlex.quote(offline_wheels)} setuptools wheel "
+    "&& /opt/horos/limon/bin/python -m pip install --no-index "
+    f"--find-links {shlex.quote(offline_wheels)} {shlex.quote(limon_package)} "
+    "&& test -x /opt/horos/limon/bin/limon "
+    "&& mkdir -p /usr/local/bin && ln -sfn /opt/horos/limon/bin/limon /usr/local/bin/limon"
+)
+add_post("arch-chroot \"$HOROS_ROOT\" bash -c " + shlex.quote(limon_command)
+         + " || { echo 'error: Limon offline system installation failed' >&2; exit 25; }")
 
 if firstboot:
-    fb_dest = "/var/cache/horos/firstboot"
-    for pkgfile in fb_pkgs:
-        commands.append(write_cmd(pkgfile, fb_dest + "/" + os.path.basename(pkgfile)))
     add_post("arch-chroot \"$HOROS_ROOT\" bash -c " + shlex.quote(
-        "pacman -U --noconfirm --needed " + fb_dest + "/plasma-setup-*.pkg.tar.* "
-        "&& systemd-sysusers && systemctl enable plasma-setup.service "
-        "|| echo 'error: pacman -U plasma-setup failed'; "
-        "rm -rf " + fb_dest
-    ))
-    cmd_path = staged("/usr/local/lib/horos/limon-install.cmd")
-    os.makedirs(os.path.dirname(cmd_path), exist_ok=True)
-    with open(cmd_path, "w", encoding="utf-8") as f:
-        f.write(limon_install("/home/@U@", "@U@", "@U@"))
+        "systemd-sysusers && systemctl enable plasma-setup.service"
+    ) + " || { echo 'error: Plasma Setup initialization failed'; exit 22; }")
     add_post("arch-chroot \"$HOROS_ROOT\" systemctl enable horos-first-user.path horos-first-user.service "
-             ">/dev/null 2>&1 || echo 'error: systemctl enable horos-first-user failed'")
+             "|| { echo 'error: horos-first-user enable failed'; exit 22; }")
 
 # Disk düzeni: UEFI için ESP + ext4 kök; BIOS için FAT32 /boot (boot bayraklı) + ext4 kök.
 # "full" modu diski tamamen siler. "partial" modu mevcut bölümleri korur ve yalnızca
@@ -1395,6 +1365,14 @@ apply_branding() {
   chmod 755 "$staging"
   trace cp -a "$staging/." "$m/"
   cp -a "$staging/." "$m/" || rc=1
+  if [[ "$edition" == "kde" ]] && [[ ! -s "$m/usr/share/wallpapers/horos-wallpaper-02/contents/images/1920x1080.jpg" || ! -x "$m/usr/bin/plasma-apply-wallpaperimage" ]]; then
+    echo "error: HorOS wallpaper or Plasma wallpaper tool missing" >&2
+    rc=23
+  fi
+  if [[ "$edition" == "kde" ]] && [[ ! -r "$m/usr/share/icons/Papirus-Dark/index.theme" || ! -x "$m/usr/lib/plasma-changeicons" ]]; then
+    echo "error: Papirus-Dark or Plasma icon tool missing" >&2
+    rc=24
+  fi
 
   # staging dosyalari cp -a ile root:root gelir. GNOME dconf ve KDE ayarlari
   # kullanici yazamazsa reboot'ta varsayilana doner; ev dizinini burada, dis
@@ -1416,7 +1394,7 @@ apply_branding() {
   fi
 
   if [[ -f "$post" ]]; then
-    HOROS_ROOT="$m" bash -x "$post" || true
+    HOROS_ROOT="$m" bash "$post" >> /var/log/horos-install-result.log 2>&1 || rc=$?
   fi
   umount -R "$m" 2>/dev/null || umount -Rl "$m" 2>/dev/null || rc=1
   rmdir "$m" 2>/dev/null || true
@@ -1436,13 +1414,13 @@ verify_boot() {
   udevadm settle 2>/dev/null || true
   release_target || true
 
-  m="$(mktemp -d /tmp/horos-verify.XXXXXX)"
+  m="$(mktemp -d /tmp/horos-verify.XXXXXX)" || { echo "error: cannot create verification directory" >&2; return 32; }
   MOUNT_DIRS+=("$m")
   if ! find_target_root "$m"; then
     echo "error: no HorOS root filesystem on $disk" >&2
     rmdir "$m" 2>/dev/null || true
     forget_mount "$m"; luks_close_all
-    return 1
+    return 31
   fi
 
   # Bölüm tablosu/udev birkaç saniye gecikebiliyor; kısa bir retry yeterli.
@@ -1457,7 +1435,7 @@ verify_boot() {
     umount -R "$m" 2>/dev/null || true
     rmdir "$m" 2>/dev/null || true
     forget_mount "$m"; luks_close_all
-    return 1
+    return 32
   fi
 
   compgen -G "$m/boot/vmlinuz-*" >/dev/null || problems+=("missing /boot/vmlinuz-*")
@@ -1504,7 +1482,14 @@ verify_boot() {
     echo "${R}error:${N} boot check failed"
     printf '  - %s\n' "${problems[@]}"
     echo "log: /var/log/archinstall/install.log"
-    return 1
+    # İlk sorun ekrandaki kodu belirler; tüm sorunlar günlüğe yazılır.
+    case "${problems[0]}" in
+      "missing /boot/vmlinuz-"*) return 33 ;;
+      "missing /boot/initramfs-"*) return 34 ;;
+      *plasma-setup*) return 35 ;;
+      "missing /boot/grub/"*|"missing /boot/EFI/"*) return 36 ;;
+      *) return 37 ;;
+    esac
   fi
   echo "${G}ok:${N} /boot/vmlinuz-linux /boot/initramfs-linux.img /boot/grub/grub.cfg$( ((encrypt)) && echo ' luks')"
   return 0
@@ -1522,6 +1507,28 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
     printf '  - %s\n' "${missing[@]}"
     pause 3
     return 99
+  fi
+
+  local current_size
+  if [[ ! -b "$disk" ]] || ! current_size="$(lsblk -bdno SIZE "$disk" 2>/dev/null | tr -d '[:space:]')" ||
+     [[ "$current_size" != "$disk_bytes" ]]; then
+    echo "Stage: selected disk unavailable or size changed" >> /var/log/horos-install-result.log
+    return 15
+  fi
+
+  # Onaydan sonra bölüm tablosu değişmişse eski planla devam etme.
+  if [[ "$disk_mode" == "partial" ]]; then
+    local plan_now start_now size_now esp_now esp_start_now esp_size_now esp_fs_now
+    if ! plan_now="$(find_partial_plan "$disk" "$partial_size" "$partial_start")"; then
+      echo "Stage: free-space plan no longer available" >> /var/log/horos-install-result.log
+      return 14
+    fi
+    IFS=$'\t' read -r start_now size_now esp_now esp_start_now esp_size_now esp_fs_now <<<"$plan_now"
+    if [[ "$start_now" != "$partial_start" || "$size_now" != "$partial_size" || "$esp_now" != "$partial_esp" ]] ||
+       [[ -n "$esp_now" && ( "$esp_start_now" != "$partial_esp_start" || "$esp_size_now" != "$partial_esp_size" || "$esp_fs_now" != "$partial_esp_fs" ) ]]; then
+      echo "Stage: disk layout changed after selection" >> /var/log/horos-install-result.log
+      return 14
+    fi
   fi
 
   echo
@@ -1548,12 +1555,13 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
   echo "  limon       : $(limon_label)"
   echo
   local cfg paths
-  cfg="$(mktemp --suffix=.json /tmp/horos-archinstall.XXXXXX)"
+  cfg="$(mktemp --suffix=.json /tmp/horos-archinstall.XXXXXX)" || { echo "error: cannot create configuration file" >&2; return 10; }
   CFG="$cfg"; BRAND_META="$cfg.branding"; BRAND_STAGE=""; BRAND_POST=""
   if ! generate_config "$cfg"; then
     echo "error: generate_config failed" >&2
+    echo "Stage: config generation" >> /var/log/horos-install-result.log
     rm -f "$cfg" "$cfg.creds" "$BRAND_META"; CFG=""; BRAND_META=""
-    return 1
+    return 10
   fi
   # Python rastgele staging yollari uretir; onlari config'in yanisindaki
   # kucuk meta dosyasindan oku (archinstall bilinmeyen config anahtarini reddedebilir).
@@ -1575,7 +1583,8 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
     rm -f "$cfg" "$cfg.creds" "$BRAND_META"; CFG=""; BRAND_META=""
     rm -rf "$BRAND_STAGE"; rm -f "$BRAND_POST"
     BRAND_STAGE=""; BRAND_POST=""
-    return 1
+    echo "Stage: package preparation" >> /var/log/horos-install-result.log
+    return 11
   }
   if ! release_target; then
     echo "${R}error:${N} umount -R /mnt failed" >&2
@@ -1583,7 +1592,8 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
     restore_online_pacman_conf
     rm -rf "$BRAND_STAGE"; rm -f "$BRAND_POST" "$BRAND_META" "$CFG" "$CFG.creds"
     BRAND_STAGE=""; BRAND_POST=""; BRAND_META=""; CFG=""
-    return 1
+    echo "Stage: release target mounts" >> /var/log/horos-install-result.log
+    return 12
   fi
   if [[ "$disk_mode" == "existing" ]]; then
     if ! prepare_existing_target "$existing_part" "$existing_esp"; then
@@ -1591,29 +1601,38 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
       restore_online_pacman_conf
       rm -rf "$BRAND_STAGE"; rm -f "$BRAND_POST" "$BRAND_META" "$CFG" "$CFG.creds"
       BRAND_STAGE=""; BRAND_POST=""; BRAND_META=""; CFG=""
-      return 1
+      echo "Stage: prepare existing partition" >> /var/log/horos-install-result.log
+      return 13
     fi
   fi
 
   echo
   local rc=0 brand_rc=0 boot_rc=0
+  local result_log="/var/log/horos-install-result.log"
+  printf 'Disk mode: %s\nTarget: %s\n' "$disk_mode" "$disk" >> "$result_log"
   local -a arch_args=(--config "$cfg" --silent --offline --skip-ntp --skip-wkd)
   # Şifreleme parolası ayrı, 0600 bir creds dosyasında verilir (config içinde değil).
   [[ -f "$cfg.creds" ]] && arch_args+=(--creds "$cfg.creds")
   trace archinstall "${arch_args[@]}"
   archinstall "${arch_args[@]}" || rc=$?
+  printf 'Archinstall exit: %s\n' "$rc" >> "$result_log"
   restore_online_pacman_conf
   rm -f "$cfg" "$cfg.creds" "$BRAND_META"; CFG=""; BRAND_META=""
   if (( rc == 0 )); then
     (( encrypt )) && { luks_tune || true; }
     apply_branding || brand_rc=$?
     echo
-    verify_boot || boot_rc=$?
+    Y="" R="" G="" N="" verify_boot > "$result_log.boot" 2>&1 || boot_rc=$?
+    cat "$result_log.boot" | tee -a "$result_log"
+    rm -f "$result_log.boot"
+    printf 'Branding exit: %s\nBoot verification exit: %s\n' "$brand_rc" "$boot_rc" >> "$result_log"
   fi
   # Marka hatası önyükleme doğrulamasını gizlemesin; önyükleme öncelikli.
-  (( boot_rc )) && return 3
-  (( brand_rc )) && return 4
-  return "$rc"
+  (( rc )) && return 20
+  (( brand_rc == 22 || brand_rc == 23 || brand_rc == 24 || brand_rc == 25 )) && return "$brand_rc"
+  (( boot_rc )) && return "$boot_rc"
+  (( brand_rc )) && return 21
+  return 0
 }
 
 # ---------------------------------------------------------------- ana akış

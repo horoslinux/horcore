@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -u
 STATE=/var/lib/horos/first-user-done
-TRIES=/var/lib/horos/first-user-tries
-CMD=/usr/local/lib/horos/limon-install.cmd
 
 [[ -e "$STATE" ]] && exit 0
 [[ -e /etc/plasma-setup-done ]] || exit 0
@@ -26,16 +24,5 @@ done
 
 usermod -aG wheel "$user" || exit 1
 
-if [[ -r "$CMD" && -d "$home" && ! -x "$home/.local/bin/limon" ]]; then
-  cmd="$(< "$CMD")"
-  bash -c "${cmd//@U@/$user}" || true
-fi
-
-if [[ -x "$home/.local/bin/limon" ]] || [[ ! -r "$CMD" ]]; then
-  mkdir -p "$(dirname "$STATE")"; : > "$STATE"; exit 0
-fi
-
-mkdir -p "$(dirname "$TRIES")"
-n="$(cat "$TRIES" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$TRIES"
-(( n >= 3 )) && : > "$STATE"
-exit 0
+mkdir -p "$(dirname "$STATE")"
+: > "$STATE"

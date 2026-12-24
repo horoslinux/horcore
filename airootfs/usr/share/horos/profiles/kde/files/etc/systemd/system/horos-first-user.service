@@ -5,7 +5,7 @@ ConditionPathExists=!/var/lib/horos/first-user-done
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/horos-first-user-setup
+ExecStart=/usr/bin/bash /usr/local/bin/horos-first-user-setup
 
 [Install]
 WantedBy=multi-user.target

@@ -73,12 +73,8 @@ echo "plasma-setup: $(basename "$(ls "$FIRSTBOOT_DST"/plasma-setup-[0-9]*.pkg.ta
 OFFLINE_SRC="$ROOT/offline"
 OFFLINE_DST="$ROOT/airootfs/usr/share/horos/offline"
 rm -rf "$OFFLINE_DST"
-if [[ ! -f "$OFFLINE_SRC/repo/horos-offline.db" \
-   || ! -f "$OFFLINE_SRC/limon/pyproject.toml" ]] \
-   || ! compgen -G "$OFFLINE_SRC/wheels/*.whl" >/dev/null; then
-  echo "+ bash $ROOT/make-offline-repo.sh"
-  bash "$ROOT/make-offline-repo.sh"
-fi
+echo "+ bash $ROOT/make-offline-repo.sh"
+bash "$ROOT/make-offline-repo.sh"
 for required in \
   "$OFFLINE_SRC/repo/horos-offline.db" \
   "$OFFLINE_SRC/limon/pyproject.toml"; do
@@ -126,6 +122,10 @@ if [[ ! -f "$FASTFETCH_SRC" ]]; then
 fi
 shopt -s nullglob
 wallpapers=("$WALLPAPER_DIR"/horos-wallpaper-*.jpg)
+if [[ ! -s "$WALLPAPER_DIR/horos-wallpaper-02.jpg" ]]; then
+  echo "error: default HorOS wallpaper 02 is missing" >&2
+  exit 1
+fi
 if (( ${#wallpapers[@]} == 0 )); then
   echo "error: no wallpapers in $WALLPAPER_DIR" >&2
   exit 1

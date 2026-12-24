@@ -33,6 +33,38 @@ done
 
 command -v pacman >/dev/null || { echo "error: pacman: command not found" >&2; exit 1; }
 command -v repo-add >/dev/null || { echo "error: repo-add: command not found" >&2; exit 1; }
+command -v bsdtar >/dev/null || { echo "error: bsdtar: command not found" >&2; exit 1; }
+
+# İndirilen paketler önbellekte kalır; geçici ayna kesintilerinde yeniden dene.
+pacman_download_with_retries() {
+  local attempt
+  for attempt in 1 2 3; do
+    if (( attempt == 1 )); then
+      pacman "$@" && return 0
+    else
+      pacman --disable-download-timeout "$@" && return 0
+    fi
+    if (( attempt < 3 )); then
+      echo "warning: pacman download failed, retrying ($attempt/3)" >&2
+      sleep $(( attempt * 3 ))
+    fi
+  done
+  return 1
+}
+
+shopt -s nullglob
+setup_pkgs=("$ROOT"/airootfs/usr/share/horos/firstboot/plasma-setup-[0-9]*.pkg.tar.*)
+if (( ${#setup_pkgs[@]} != 1 )); then
+  echo "error: expected exactly one plasma-setup package" >&2
+  exit 1
+fi
+setup_pkg="${setup_pkgs[0]}"
+setup_info="$(bsdtar -xOf "$setup_pkg" .PKGINFO)" || exit 1
+setup_files="$(bsdtar -tf "$setup_pkg")" || exit 1
+if ! grep -Eq '^\.?/?usr/lib/systemd/system/plasma-setup\.service$' <<<"$setup_files"; then
+  echo "error: plasma-setup package lacks plasma-setup.service" >&2
+  exit 1
+fi
 
 EDITION_FILE="$ROOT/airootfs/usr/share/horos/edition"
 EDITION="$(head -n1 "$EDITION_FILE" 2>/dev/null || true)"
@@ -60,6 +92,7 @@ mapfile -t packages < <(
   {
     sed -e 's/#.*//' -e 's/[[:space:]]//g' \
       "$PROFILE_DIR/common/packages" "$PROFILE_DIR/$EDITION/packages"
+    sed -n 's/^depend = //p' <<<"$setup_info" | sed 's/[<>=].*//'
     cat <<'EOF'
 base
 linux
@@ -117,9 +150,9 @@ else
   sed -E '/^[[:space:]]*DownloadUser[[:space:]]*=/d' /etc/pacman.conf > "$PACMAN_CONF"
 
   # Boş dbpath: host'ta kurulu paketler bağımlılık çözümlemesini kısaltmasın.
-  pacman -Syy --noconfirm --dbpath "$tmp/db" --cachedir "$CACHE_DIR" \
+  pacman_download_with_retries -Syy --noconfirm --dbpath "$tmp/db" --cachedir "$CACHE_DIR" \
     --config "$PACMAN_CONF" >/dev/null
-  pacman -Syw --noconfirm --dbpath "$tmp/db" --cachedir "$CACHE_DIR" \
+  pacman_download_with_retries -Syw --noconfirm --dbpath "$tmp/db" --cachedir "$CACHE_DIR" \
     --config "$PACMAN_CONF" "${packages[@]}" >/dev/null
 
   # İndirilen paket dosyalarını (URL değil, ad) al. Eski %f desteklenmezse
@@ -166,6 +199,10 @@ else
   echo "$(find "$REPO_DIR" -maxdepth 1 -name '*.pkg.tar.*' | wc -l) packages in $REPO_DIR"
 fi
 
+# Yerel Plasma Setup paketini bağımlılıklarıyla aynı depoda yayımla.
+cp -f "$setup_pkg" "$REPO_DIR/"
+repo-add -q "$REPO_DIR/horos-offline.db.tar.gz" "$REPO_DIR/${setup_pkg##*/}"
+
 # limon kaynağı: çevrimdışı kurulumda git olmadan kopyalanır.
 if (( refresh )) || [[ ! -f "$OFFLINE_DIR/limon/pyproject.toml" ]]; then
   echo "+ git clone --depth 1 $LIMON_REPO $OFFLINE_DIR/limon"
@@ -177,38 +214,31 @@ if (( refresh )) || [[ ! -f "$OFFLINE_DIR/limon/pyproject.toml" ]]; then
   rm -rf "$OFFLINE_DIR/limon/.git"
 fi
 
-# limon'un sanal ortamı için Python tekerlekleri. Çevrimdışı kurulum
-# `pip --no-index` kullanır; PyPI'ye hiç çıkmaz. Seçilen sağlayıcının SDK'sı
-# da (openai/gemini/claude) eksiksiz kurulsun diye "all" extras'ı indirilir.
-if (( refresh )) || ! compgen -G "$WHEELS_DIR/*.whl" >/dev/null; then
-  echo "+ python3 -m pip download --dest $WHEELS_DIR"
+# Temel, sağlayıcı ve derleme bağımlılıklarını aynı wheelhouse içine al.
+# pyproject değişirse eski tekerlekler bulunsa bile yeniden indir.
+requirements="$(python3 "$ROOT/scripts/limon-wheel-requirements.py" "$OFFLINE_DIR/limon/pyproject.toml")"
+[[ -n "$requirements" ]] || { echo "error: empty Limon requirements" >&2; exit 1; }
+wheel_stamp="$(printf '%s\n' "$requirements" | sha256sum | awk '{print $1}')"
+if (( refresh )) || ! compgen -G "$WHEELS_DIR/*.whl" >/dev/null \
+   || [[ ! -f "$OFFLINE_DIR/.wheels-stamp" ]] \
+   || [[ "$(cat "$OFFLINE_DIR/.wheels-stamp" 2>/dev/null)" != "$wheel_stamp" ]]; then
   if ! python3 -m pip --version >/dev/null 2>&1; then
     echo "error: python-pip: not installed (pacman -S python-pip)" >&2
     exit 1
   fi
-  # Sağlayıcı SDK listesini limon'un pyproject.toml dosyasından oku.
-  mapfile -t limon_extras < <(
-    python3 - "$OFFLINE_DIR/limon/pyproject.toml" <<'PY'
-import sys
-import tomllib
-
-with open(sys.argv[1], "rb") as f:
-    data = tomllib.load(f)
-extras = data.get("project", {}).get("optional-dependencies", {}).get("all", [])
-if not extras:
-    sys.exit("error: empty optional-dependencies.all in pyproject.toml")
-for req in extras:
-    print(req)
-PY
-  )
-  if (( ${#limon_extras[@]} == 0 )); then
-    echo "error: no extras in $OFFLINE_DIR/limon/pyproject.toml" >&2
+  mapfile -t limon_requirements <<< "$requirements"
+  wheel_tmp="$(mktemp -d "$OFFLINE_DIR/.wheels.XXXXXX")"
+  echo "+ python3 -m pip download Limon dependencies"
+  if ! python3 -m pip download --disable-pip-version-check \
+    --only-binary=:all: --dest "$wheel_tmp" "${limon_requirements[@]}"; then
+    rm -rf "$wheel_tmp"
+    echo "error: Limon wheel download failed" >&2
     exit 1
   fi
   rm -f "$WHEELS_DIR"/*.whl
-  python3 -m pip download --disable-pip-version-check \
-    --only-binary=:all: --dest "$WHEELS_DIR" \
-    "requests>=2.31.0" setuptools wheel "${limon_extras[@]}"
+  mv "$wheel_tmp"/*.whl "$WHEELS_DIR/"
+  rmdir "$wheel_tmp"
+  printf '%s\n' "$wheel_stamp" > "$OFFLINE_DIR/.wheels-stamp"
 fi
 
 echo "$REPO_DIR"

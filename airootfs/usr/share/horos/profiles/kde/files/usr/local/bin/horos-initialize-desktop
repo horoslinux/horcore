@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Initialize the desktop once per user, leaving later choices intact.
+set -u
+image=/usr/share/wallpapers/horos-wallpaper-02/contents/images/1920x1080.jpg
+state="${XDG_STATE_HOME:-$HOME/.local/state}/horos"
+status=0
+
+sleep 3
+if [[ ! -e "$state/icons-initialized" ]]; then
+  if [[ -r /usr/share/icons/Papirus-Dark/index.theme && -x /usr/lib/plasma-changeicons ]] &&
+     /usr/lib/plasma-changeicons Papirus-Dark && mkdir -p "$state" && touch "$state/icons-initialized"; then
+    :
+  else
+    echo "Could not initialize Papirus-Dark icons" >&2
+    status=1
+  fi
+fi
+
+if [[ ! -e "$state/wallpaper-initialized" ]]; then
+  if [[ ! -r "$image" ]] || ! command -v plasma-apply-wallpaperimage >/dev/null; then
+    echo "HorOS wallpaper or Plasma wallpaper tool missing" >&2
+    status=1
+  else
+    applied=0
+    for attempt in {1..20}; do
+      if plasma-apply-wallpaperimage "$image"; then applied=1; break; fi
+      sleep 2
+    done
+    if (( applied )) && mkdir -p "$state" && touch "$state/wallpaper-initialized"; then
+      :
+    else
+      echo "Could not initialize the HorOS wallpaper" >&2
+      status=1
+    fi
+  fi
+fi
+exit "$status"

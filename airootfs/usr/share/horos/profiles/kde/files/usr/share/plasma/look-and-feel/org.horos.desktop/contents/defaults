@@ -1,5 +1,7 @@
 [kdeglobals][KDE]
 widgetStyle=Breeze
+DefaultDarkLookAndFeel=org.horos.desktop
+DefaultLightLookAndFeel=org.kde.breeze.desktop
 
 [kdeglobals][General]
 ColorScheme=HorOS
