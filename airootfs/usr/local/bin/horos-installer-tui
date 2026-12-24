@@ -5,7 +5,7 @@
 set -uo pipefail
 export LC_ALL=C.UTF-8
 
-TITLE="HorOS Kurulumu"
+TITLE="HorOS Installation"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND="${HOROS_INSTALLER_BACKEND:-$SCRIPT_DIR/horos-installer-core}"
 DRYRUN="${HOROS_DRYRUN:-}"
@@ -33,7 +33,7 @@ check_ui() {
   }
 }
 
-abort() { echo "Kurulum iptal edildi." >&2; exit 130; }
+abort() { echo "Installation cancelled." >&2; exit 130; }
 
 info() { # $1 mesaj, $2 yükseklik, $3 genişlik
   whiptail --title "$TITLE" --msgbox "$1" "${2:-10}" "${3:-70}"
@@ -54,12 +54,12 @@ pick() { # whiptail çıktısını stdout'a verir; iptal/ESC -> 1
 step_hostname() {
   local h
   while true; do
-    h="$(pick --inputbox "Makine adı (küçük harf, rakam ve '-'):" 10 60 "$hostname_v")" || return 0
+    h="$(pick --inputbox "Hostname (lowercase letters, digits and '-'):" 10 60 "$hostname_v")" || return 0
     if [[ "$h" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
       hostname_v="$h"
       return 0
     fi
-    info "Geçersiz ad. Örnek: horos-pc"
+    info "Invalid name. Example: horos-pc"
   done
 }
 
@@ -71,7 +71,7 @@ select_existing_partition_tui() {
   while true; do
     mapfile -t lines < <(list_partitions "$dev")
     if (( ${#lines[@]} == 0 )); then
-      info "Bu diskte bölüm bulunamadı." 10 68
+      info "No partitions found on this disk." 10 68
       return 1
     fi
     items=()
@@ -79,8 +79,8 @@ select_existing_partition_tui() {
       IFS=$'\t' read -r pdev psz pfs plabel <<<"$l"
       items+=("$pdev" "${pdev##*/}  $(human_size "$psz")  $pfs  $plabel")
     done
-    choice="$(pick --menu "Formatlanacak bölümü seç ($dev):\n\nDiğer bölümlere dokunulmaz." 19 78 "${#lines[@]}" "${items[@]}")" || return 1
-    confirm "UYARI: $choice içindeki TÜM VERİLER SİLİNECEK.\n\nBu bölüm $fs_type olarak formatlanıp HorOS kökü olacak.\nDevam edilsin mi?" 13 76 || continue
+    choice="$(pick --menu "Select a partition to format ($dev):\n\nOther partitions will be preserved." 19 78 "${#lines[@]}" "${items[@]}")" || return 1
+    confirm "WARNING: $choice will lose ALL DATA.\n\nThis partition will be formatted as $fs_type and used as the HorOS root.\nContinue?" 13 76 || continue
 
     existing_part="$choice"
     existing_esp=""
@@ -89,15 +89,15 @@ select_existing_partition_tui() {
       IFS=$'\t' read -r existing_esp esp_fs <<<"${esp[0]}"
     fi
     if is_efi && [[ -z "$existing_esp" ]]; then
-      info "UEFI için EFI/boot bölümü bulunamadı.\nBu modda önyükleyici kurulamaz; başka bir yöntem seç." 11 72
+      info "No EFI/boot partition found for UEFI.\nThe bootloader cannot be installed in this mode. Choose another method." 11 72
       return 1
     fi
     if [[ -n "$existing_esp" && "$existing_esp" == "$choice" ]]; then
-      info "Seçilen bölüm EFI/boot bölümü. Kök olarak kullanılamaz.\nFarklı bir bölüm seç." 10 72
+      info "The selected partition is the EFI/boot partition and cannot be used as root.\nSelect a different partition." 10 72
       continue
     fi
     if [[ -n "$existing_esp" ]]; then
-      info "EFI/boot bölümü formatlanmadan /boot olarak bağlanacak:\n$existing_esp" 10 72
+      info "The EFI/boot partition will be mounted at /boot without formatting:\n$existing_esp" 10 72
     fi
     return 0
   done
@@ -107,55 +107,55 @@ step_disk() {
   local lines=() items=() spaces=() sitems=() l i=0 pc name size model sec pm psz psz_gb plan
   local st sz chosen_start
   mapfile -t lines < <(list_disks)
-  (( ${#lines[@]} > 0 )) || { info "Kurulabilecek disk bulunamadı."; abort; }
+  (( ${#lines[@]} > 0 )) || { info "No installation disks found."; abort; }
 
   for l in "${lines[@]}"; do
     i=$((i + 1))
     IFS=$'\t' read -r name size model sec <<<"$l"
     items+=("$i" "$name  $(human_size "$size")  $model")
   done
-  pc="$(pick --menu "Kurulum hedefini seç (kurulum ortamı gizlendi):" 18 78 "${#lines[@]}" "${items[@]}")" || abort
+  pc="$(pick --menu "Select the installation target (the installation media is hidden):" 18 78 "${#lines[@]}" "${items[@]}")" || abort
   IFS=$'\t' read -r name size model sec <<<"${lines[10#$pc - 1]}"
   if (( size < 8 * 1024 * 1024 * 1024 )); then
-    info "Disk çok küçük (en az 8 GB gerekir)."; abort
+    info "Disk is too small (at least 8 GB required)."; abort
   fi
 
-  fs_type="$(pick --radiolist "Kök dosya sistemi:" 13 74 2 \
-    "ext4"  "Kararlı, basit, geniş donanım uyumluluğu" on \
-    "btrfs" "Kompresyon, alt birimler ve anlık görüntü desteği" off)" || abort
+  fs_type="$(pick --radiolist "Root filesystem:" 13 74 2 \
+    "ext4"  "Stable, simple, widely compatible" on \
+    "btrfs" "Compression, subvolumes and snapshots" off)" || abort
   snapshots=0
   if [[ "$fs_type" == "btrfs" ]]; then
-    if confirm "Snapper anlık görüntüleri, otomatik zamanlayıcılar ve GRUB menüsünden\nönyüklenebilir snapshot'lar kurulsun mu?\n\n(HorOS ilk kurulum anlık görüntüsü de oluşturulur.)" 13 78; then
+    if confirm "Install Snapper snapshots, automatic timers and bootable snapshots\nin the GRUB menu?\n\n(An initial HorOS installation snapshot will also be created.)" 13 78; then
       snapshots=1
     fi
   fi
 
   while true; do
-    pm="$(pick --radiolist "Bölümleme yöntemi:" 16 80 3 \
-      "full"     "Tüm diski sil ve otomatik bölümlendir" off \
-      "partial"  "Mevcut bölümleri koru, boş alana kur" on \
-      "existing" "Mevcut bölümü kullan (FORMATLANIR — diğerleri korunur)" off)" || abort
+    pm="$(pick --radiolist "Partitioning method:" 16 80 3 \
+      "full"     "Erase and automatically partition the entire disk" off \
+      "partial"  "Keep existing partitions and install in free space" on \
+      "existing" "Use an existing partition (WILL BE FORMATTED — others are preserved)" off)" || abort
 
     if [[ "$pm" == "partial" ]]; then
       while true; do
-        psz="$(pick --inputbox "Ayrılacak alan GB [100] (örn: 20, 20G, 100GB):" 10 72 "100")" || abort
+        psz="$(pick --inputbox "Space to allocate in GB [100] (e.g. 20, 20G, 100GB):" 10 72 "100")" || abort
         psz="${psz//[[:space:]]/}"
         [[ -z "$psz" ]] && psz="100"
         psz_gb="${psz^^}"
         psz_gb="${psz_gb%GIB}"; psz_gb="${psz_gb%GB}"; psz_gb="${psz_gb%G}"
         if [[ ! "$psz_gb" =~ ^[0-9]+$ || ${#psz_gb} -gt 6 ]] || (( 10#$psz_gb < 8 )); then
-          info "Geçersiz boyut. En az 8 GB; örnek: 20, 20G veya 100GB."
+          info "Invalid size. Minimum 8 GB; examples: 20, 20G or 100GB."
           continue
         fi
         psz=$(( 10#$psz_gb * 1024 ))   # MiB
         if (( psz > size / 1024 / 1024 )); then
-          info "İstenen alan disk boyutundan büyük."
+          info "Requested space exceeds the disk size."
           continue
         fi
         # Kullanılabilir boş alanları listele; birden fazla varsa kullanıcı seçer.
         mapfile -t spaces < <(list_partial_spaces "$name")
         if (( ${#spaces[@]} == 0 )); then
-          info "Bu diskte en az 8 GB'lık boş alan yok.\nVar olan bir bölümü küçültüp boş alan oluşturman gerekiyor."
+          info "This disk has no free space of at least 8 GB.\nShrink an existing partition to create free space."
           continue
         fi
         chosen_start=""
@@ -163,20 +163,20 @@ step_disk() {
           sitems=()
           for l in "${spaces[@]}"; do
             IFS=$'\t' read -r st sz <<<"$l"
-            sitems+=("$st" "${st} MiB konumundan $(( sz / 1024 )) GB boş alan")
+            sitems+=("$st" "$(( sz / 1024 )) GB of free space starting at ${st} MiB")
           done
-          chosen_start="$(pick --menu "Boş alan seç ($name):" 18 74 "${#spaces[@]}" "${sitems[@]}")" || abort
+          chosen_start="$(pick --menu "Select free space ($name):" 18 74 "${#spaces[@]}" "${sitems[@]}")" || abort
         else
           IFS=$'\t' read -r chosen_start sz <<<"${spaces[0]}"
         fi
         if ! plan="$(find_partial_plan "$name" "$psz" "$chosen_start")"; then
-          info "Seçilen boş alan planlanamadı.\nFarklı bir alan veya boyut dene."
+          info "Could not plan the selected free space.\nTry a different space or size."
           continue
         fi
         IFS=$'\t' read -r partial_start partial_size partial_esp partial_esp_start partial_esp_size partial_esp_fs <<<"$plan"
         disk_mode="partial"
         existing_part=""; existing_esp=""
-        info "Plan: ${partial_start} MiB konumundan ${partial_size} MiB ($(( partial_size / 1024 )) GB) kullanılacak.\nEFI/boot: ${partial_esp:-bu alanın içinde yeni oluşturulacak}" 12 76
+        info "Plan: use ${partial_size} MiB starting at ${partial_start} MiB ($(( partial_size / 1024 )) GB) will be used.\nEFI/boot: ${partial_esp:-a new partition will be created in this space}" 12 76
         break
       done
       break
@@ -201,15 +201,15 @@ step_disk() {
 tui_luks_passphrase() { # luks_pass globalini doldurur; iptal -> 1
   local p1 p2
   while true; do
-    p1="$(pick --passwordbox "Şifreleme parolası (klavye düzeni: $kb; en az 8 karakter; her açılışta sorulur):" 10 74)" || return 1
-    if (( ${#p1} < 8 )); then info "En az 8 karakter olmalı."; continue; fi
+    p1="$(pick --passwordbox "Encryption passphrase (keyboard: $kb; at least 8 characters; required at each boot):" 10 74)" || return 1
+    if (( ${#p1} < 8 )); then info "Use at least 8 characters."; continue; fi
     if [[ ! "$p1" =~ ^[\ -~]+$ ]]; then
-      info "Parolada yalnızca ASCII karakterler kullan (a-z, A-Z, 0-9, işaretler).\nAçılış ekranında klavye düzeni farklı olabilir; Türkçe harfler sorun çıkarır." 11 74
+      info "Use only ASCII characters in the passphrase (a-z, A-Z, 0-9, symbols).\nThe boot keyboard layout may differ; non-ASCII characters may cause problems." 11 74
       continue
     fi
-    p2="$(pick --passwordbox "Parolayı tekrar yaz:" 10 70)" || return 1
+    p2="$(pick --passwordbox "Repeat the passphrase:" 10 70)" || return 1
     if [[ "$p1" == "$p2" ]]; then luks_pass="$p1"; return 0; fi
-    info "Parolalar eşleşmiyor."
+    info "Passphrases do not match."
   done
 }
 
@@ -217,15 +217,15 @@ step_encrypt() {
   local a
   encrypt=0; luks_pass=""
   if [[ "$disk_mode" == "existing" ]]; then
-    info "Disk şifreleme 'mevcut bölümü formatla' yönteminde kullanılamaz.\n\nŞifreli kurulum için 'tüm diski sil' veya 'boş alana kur' yöntemini seç." 11 74
+    info "Disk encryption is unavailable when formatting an existing partition.\n\nFor an encrypted installation, choose to erase the disk or install in free space." 11 74
     return 0
   fi
   while true; do
-    a="$(pick --radiolist "Disk şifreleme (LUKS):" 15 78 2 \
-      "off"  "Kapalı" on \
-      "luks" "Kök bölümünü şifrele — her açılışta parola sorulur" off)" || abort
+    a="$(pick --radiolist "Disk encryption (LUKS):" 15 78 2 \
+      "off"  "Off" on \
+      "luks" "Encrypt the root partition — requires a passphrase at every boot" off)" || abort
     [[ "$a" == "luks" ]] || return 0
-    confirm "Kök bölümü LUKS ile şifrelenecek.\n\n- Parolayı unutursan verilere ulaşılamaz; kurtarma yolu yoktur.\n- /boot (önyükleme bölümü) şifrelenmez; kullanıcı verisi ve sistem şifrelenir.\n- Parola her açılışta, oturum açmadan önce sorulur.\n\nDevam edilsin mi?" 15 76 || continue
+    confirm "The root partition will be encrypted with LUKS.\n\n- If you forget the passphrase, your data cannot be recovered.\n- /boot is not encrypted; the system and user data are encrypted.\n- The passphrase is required at every boot before login.\n\nContinue?" 15 76 || continue
     if tui_luks_passphrase; then encrypt=1; return 0; fi
   done
 }
@@ -233,19 +233,19 @@ step_encrypt() {
 # ------------------------------------------------------------------ 6) Takas
 step_swap() {
   local a v
-  a="$(pick --radiolist "Takas (swap) alanı:" 14 70 2 \
+  a="$(pick --radiolist "Swap space:" 14 70 2 \
     "on"  "Etkin — ${swap_mib} MiB swapfile" on \
-    "off" "Kapalı" off)" || abort
+    "off" "Off" off)" || abort
   if [[ "$a" == "off" ]]; then swap_on=0; return 0; fi
   swap_on=1
   while true; do
-    v="$(pick --inputbox "Swap boyutu MiB [${swap_mib}] (0 = RAM'e göre otomatik):" 11 74 "$swap_mib")" || abort
+    v="$(pick --inputbox "Swap size in MiB [${swap_mib}] (0 = automatic based on RAM):" 11 74 "$swap_mib")" || abort
     [[ -z "$v" ]] && v="$swap_mib"
-    if [[ ! "$v" =~ ^[0-9]+$ ]]; then info "Geçersiz sayı."; continue; fi
+    if [[ ! "$v" =~ ^[0-9]+$ ]]; then info "Invalid number."; continue; fi
     v=$((10#$v))
     if (( v == 0 )); then swap_mib="$(swap_size_for_ram)"; return 0; fi
     if (( v >= 256 && v <= 65536 )); then swap_mib="$v"; return 0; fi
-    info "256 ile 65536 MiB arasında bir değer gir (veya 0 = otomatik)."
+    info "Enter a value between 256 and 65536 MiB (or 0 for automatic)."
   done
 }
 
@@ -254,33 +254,33 @@ step_final() {
   local disk_v warn text
   if [[ -n "$disk" ]]; then
     if [[ "$disk_mode" == "partial" ]]; then
-      disk_v="$disk ($(human_size "$disk_bytes")) — ${partial_size} MiB, bölümler korunur"
-      warn="Mevcut bölümler korunacak; yalnızca seçilen boş alana kurulum yapılacak."
+      disk_v="$disk ($(human_size "$disk_bytes")) — ${partial_size} MiB, partitions preserved"
+      warn="Existing partitions will be preserved; only the selected free space will be used."
     elif [[ "$disk_mode" == "existing" ]]; then
-      disk_v="$disk — $existing_part FORMATLANACAK, diğer bölümler korunur"
-      warn="UYARI: $existing_part üzerindeki TÜM VERİLER SİLİNECEK.\nEFI/boot: ${existing_esp:-yok}"
+      disk_v="$disk — $existing_part WILL BE FORMATTED, other partitions preserved"
+      warn="WARNING: ALL DATA on $existing_part WILL BE ERASED.\nEFI/boot: ${existing_esp:-none}"
     else
-      disk_v="$disk ($(human_size "$disk_bytes")) — TÜM DİSK SİLİNECEK"
-      warn="UYARI: $disk üzerindeki TÜM VERİLER SİLİNECEK. Bu işlem geri alınamaz."
+      disk_v="$disk ($(human_size "$disk_bytes")) — ENTIRE DISK WILL BE ERASED"
+      warn="WARNING: ALL DATA on $disk WILL BE ERASED. This cannot be undone."
     fi
   else
-    disk_v="seçilmedi"
-    warn="UYARI: Kurulum hedefi seçilmedi."
+    disk_v="not selected"
+    warn="WARNING: No installation target selected."
   fi
 
-  text="KURULUM ÖZETİ\n\n"
-  text+="Makine   : $hostname_v\n"
-  text+="Kaynak   : ISO yerel paket deposu (çevrimdışı)\n"
-  text+="Bölge    : $kb · $timezone · $lang (varsayılan; ilk açılışta Plasma Setup'ta değişir)\n"
-  text+="Sürüm    : HorOS $(edition_title "$edition") · limon (temel)\n"
+  text="INSTALLATION SUMMARY\n\n"
+  text+="Hostname : $hostname_v\n"
+  text+="Source   : Local ISO package repository (offline)\n"
+  text+="Region   : $kb · $timezone · $lang (default; change in Plasma Setup on first boot)\n"
+  text+="Edition  : HorOS $(edition_title "$edition") · Limon (all providers)\n"
   text+="Disk     : $disk_v\n"
-  text+="Dosya sistemi: $fs_type$([[ "$fs_type" == "btrfs" && "$snapshots" == 1 ]] && echo ' + snapshot')\n"
-  text+="Şifreleme: $( ((encrypt)) && echo 'LUKS (açılışta parola sorar)' || echo 'kapalı')\n"
-  text+="Hesap    : ilk açılışta Plasma Setup ile oluşturulacak · root kilitli\n"
-  text+="Takas    : $(swap_label)\n"
-  text+="Sürücüler: $driver_note\n\n"
+  text+="Filesystem: $fs_type$([[ "$fs_type" == "btrfs" && "$snapshots" == 1 ]] && echo ' + snapshot')\n"
+  text+="Encryption: $( ((encrypt)) && echo 'LUKS (passphrase at boot)' || echo 'off')\n"
+  text+="Account  : Created in Plasma Setup on first boot · root locked\n"
+  text+="Swap     : $(swap_label)\n"
+  text+="Drivers  : $driver_note\n\n"
   text+="$warn\n\n"
-  text+="Onaylarsan kurulum başlar."
+  text+="Installation will begin after confirmation."
 
   confirm "$text" 25 78
 }
@@ -293,18 +293,18 @@ tui_main() {
   fi
   check_ui
   if [[ -z "$DRYRUN" ]] && ! command -v archinstall >/dev/null; then
-    info "archinstall bulunamadı. ISO görüntüsü eksik olabilir."; exit 1
+    info "archinstall not found. The ISO may be incomplete."; exit 1
   fi
 
   # Sürüm (kde) ISO'ya gömülüdür; kullanıcıya sorulmaz.
   edition="${HOROS_EDITION:-}"
   [[ -z "$edition" && -r "$EDITION_FILE" ]] && edition="$(head -n1 "$EDITION_FILE")"
   if [[ -z "$edition" || ! -d "$PROFILE_DIR/$edition" ]]; then
-    info "Sürüm profili bulunamadı: ${edition:-?} ($PROFILE_DIR)"; exit 1
+    info "Edition profile not found: ${edition:-?} ($PROFILE_DIR)"; exit 1
   fi
 
   if [[ -z "$DRYRUN" ]] && ! offline_payload_available; then
-    info "ISO'da çevrimdışı paket deposu veya limon dosyaları eksik."; exit 1
+    info "The ISO is missing the offline repository or Limon files."; exit 1
   fi
 
   if ! firstboot_available; then

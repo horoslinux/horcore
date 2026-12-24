@@ -15,8 +15,6 @@ for (var p = 0; p < panelList.length; ++p) {
     for (var j = 0; j < launchers.length; ++j) {
         var launcher = launchers[j];
         launcher.currentConfigGroup = ["General"];
-        launcher.writeConfig("icon", "horos");
-        launcher.writeConfig("customButtonImage", "file:///usr/share/pixmaps/horos.png");
-        launcher.writeConfig("useCustomButtonImage", true);
+        launcher.writeConfig("icon", "/usr/share/pixmaps/horos.png");
     }
 }

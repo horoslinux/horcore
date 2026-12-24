@@ -6,6 +6,30 @@ state="${XDG_STATE_HOME:-$HOME/.local/state}/horos"
 status=0
 
 sleep 3
+# Plasma Setup may create the panel before the global theme is applied.
+# Update the actual launcher in the running session once per user.
+if [[ ! -e "$state/launcher-initialized" ]]; then
+  script=/usr/local/lib/horos/set-launcher-icon.js
+  applied=0
+  if [[ -r /usr/share/pixmaps/horos.png && -r "$script" ]] && command -v busctl >/dev/null; then
+    for attempt in {1..20}; do
+      reply="$(busctl --user --timeout=5s call org.kde.plasmashell /PlasmaShell \
+        org.kde.PlasmaShell evaluateScript s "$(cat "$script")" 2>/dev/null)" || reply=""
+      if [[ "$reply" == *HOROS_LAUNCHER_OK* ]]; then
+        applied=1
+        break
+      fi
+      sleep 2
+    done
+  fi
+  if (( applied )) && mkdir -p "$state" && touch "$state/launcher-initialized"; then
+    :
+  else
+    echo "Could not set the HorOS launcher icon; check the Plasma session and icon file" >&2
+    status=1
+  fi
+fi
+
 if [[ ! -e "$state/icons-initialized" ]]; then
   if [[ -r /usr/share/icons/Papirus-Dark/index.theme && -x /usr/lib/plasma-changeicons ]] &&
      /usr/lib/plasma-changeicons Papirus-Dark && mkdir -p "$state" && touch "$state/icons-initialized"; then

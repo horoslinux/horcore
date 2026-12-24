@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=HorOS
-Comment=HorOS Linux belgeleri
+Comment=HorOS Linux documentation
 Exec=xdg-open https://horoslinux.github.io/docs
 Icon=horos
 Categories=Documentation;

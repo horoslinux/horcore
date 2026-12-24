@@ -36,7 +36,7 @@ swap_on=1; swap_mib=0
 # Disk şifreleme (LUKS): parola yalnızca bellekte tutulur, diske yazılmaz.
 encrypt=0; luks_pass=""; LUKS_OPENED=(); LUKS_DEV=""; ROOT_PART=""; ROOT_DEV=""
 # Donanıma göre eklenen sürücü paketleri (lspci/lsusb ile algılanır).
-driver_pkgs=""; driver_note="algılanmadı"
+driver_pkgs=""; driver_note="not detected"
 # ---------------------------------------------------------------- yardımcılar
 # ISO'ya gömülü pacman deposu. build.sh bu dizini
 # /usr/share/horos/offline/repo altına kopyalar.
@@ -76,11 +76,11 @@ edition_title() { # $1: sürüm (profiles/<sürüm>/title)
 limon_label() {
   # limon tabanı her kurulumda gelir; extras yalnızca provider SDK'larını ekler.
   case "$extras" in
-    all)    echo "Kurulu (Claude, OpenAI, Gemini)" ;;
-    claude) echo "Kurulu (Claude)" ;;
-    openai) echo "Kurulu (OpenAI)" ;;
-    gemini) echo "Kurulu (Gemini)" ;;
-    *)      echo "Kurulu (temel; provider sonra: limon config)" ;;
+    all)    echo "Installed (Claude, OpenAI, Gemini)" ;;
+    claude) echo "Installed (Claude)" ;;
+    openai) echo "Installed (OpenAI)" ;;
+    gemini) echo "Installed (Gemini)" ;;
+    *)      echo "Installed (base; configure providers with limon config)" ;;
   esac
 }
 
@@ -99,7 +99,7 @@ swap_size_for_ram() { # MiB; küçük RAM'de 2x, orta RAM'de 1x, büyük RAM'de 
 }
 
 swap_label() {
-  if (( swap_on )); then echo "Etkin (${swap_mib} MiB swapfile)"; else echo "Kapalı"; fi
+  if (( swap_on )); then echo "Enabled (${swap_mib} MiB swapfile)"; else echo "Off"; fi
 }
 
 
@@ -156,7 +156,7 @@ detect_drivers() {
   driver_pkgs="$(tr -s '[:space:]' '\n' <<<"$pkgs" | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
   driver_pkgs="${driver_pkgs% }"
   driver_note="${names#, }"
-  [[ -z "$driver_note" ]] && driver_note="ek sürücü gerekmiyor"
+  [[ -z "$driver_note" ]] && driver_note="no additional drivers required"
 }
 
 pause() { sleep "${1:-1}"; }
@@ -822,15 +822,15 @@ if fstype == "btrfs" and snapshots:
 # HorOS anlik goruntu yardimcisi (snapper)
 set -euo pipefail
 usage() {
-  echo "Kullanim: horos-snapshot {list | create [aciklama] | restore <numara>}"
+  echo "Usage: horos-snapshot {list | create [description] | restore <number>}"
 }
 case "${1:-}" in
   list)   snapper -c root list ;;
-  create) snapper -c root create -d "${2:-Elle olusturuldu}" ;;
+  create) snapper -c root create -d "${2:-Manually created}" ;;
   restore)
     [[ -n "${2:-}" ]] || { usage; exit 1; }
     snapper -c root rollback "$2"
-    echo "Geri alma icin yeniden baslat; GRUB menusunden snapshot'i sec."
+    echo "Reboot and select the snapshot from the GRUB menu to complete the rollback."
     ;;
   *) usage; exit 1 ;;
 esac
@@ -858,10 +858,10 @@ esac
         "snapper --no-dbus -c home set-config TIMELINE_CREATE=yes TIMELINE_CLEANUP=yes TIMELINE_LIMIT_HOURLY=5 "
         "TIMELINE_LIMIT_DAILY=7 TIMELINE_LIMIT_WEEKLY=0 TIMELINE_LIMIT_MONTHLY=3 TIMELINE_LIMIT_YEARLY=0 "
         "NUMBER_LIMIT=10 NUMBER_LIMIT_IMPORTANT=5 >/dev/null 2>&1 || true",
-        "snapper --no-dbus -c root create -d 'HorOS ilk kurulum' >/dev/null 2>&1 || true",
+        "snapper --no-dbus -c root create -d 'HorOS initial installation' >/dev/null 2>&1 || true",
         "mkdir -p /etc/default/grub-btrfs; "
         "grep -q '^GRUB_BTRFS_SUBMENUNAME=' /etc/default/grub-btrfs/config 2>/dev/null "
-        "|| echo 'GRUB_BTRFS_SUBMENUNAME=\"HorOS anlik goruntuler\"' >> /etc/default/grub-btrfs/config; true",
+        "|| echo 'GRUB_BTRFS_SUBMENUNAME=\"HorOS snapshots\"' >> /etc/default/grub-btrfs/config; true",
     ]
 
 # Önyükleyici: her zaman GRUB (UEFI + BIOS). archinstall zaten kurar; yedek adım
@@ -946,7 +946,7 @@ if os.path.isfile(icon_src):
     commands.append(
         "mkdir -p /usr/share/applications && "
         + write_text("/usr/share/applications/horos.desktop",
-                     "[Desktop Entry]\nType=Application\nName=HorOS\nComment=HorOS Linux belgeleri\n"
+                     "[Desktop Entry]\nType=Application\nName=HorOS\nComment=HorOS Linux documentation\n"
                      "Exec=xdg-open https://horoslinux.github.io/docs\nIcon=horos\n"
                      "Categories=Documentation;\nTerminal=false\nStartupNotify=true\n")
         + " || true"
@@ -1500,13 +1500,13 @@ verify_boot() {
 
 begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
   local missing=()
-  [[ -z "$disk" ]] && missing+=("Kurulum hedefi")
-  [[ "$disk_mode" == "existing" && -z "$existing_part" ]] && missing+=("Formatlanacak bölüm")
-  (( encrypt )) && [[ -z "$luks_pass" ]] && missing+=("Disk şifreleme parolası")
-  admin_ok || missing+=("Yönetici hesap (kullanıcı oluştur veya root parolası belirle)")
+  [[ -z "$disk" ]] && missing+=("Installation target")
+  [[ "$disk_mode" == "existing" && -z "$existing_part" ]] && missing+=("Partition to format")
+  (( encrypt )) && [[ -z "$luks_pass" ]] && missing+=("Disk encryption passphrase")
+  admin_ok || missing+=("Administrator account (create a user or set a root password)")
   if (( ${#missing[@]} > 0 )); then
     echo
-    echo "${R}Önce tamamlanması gerekenler:${N}"
+    echo "${R}Complete these items first:${N}"
     printf '  - %s\n' "${missing[@]}"
     pause 3
     return 99
@@ -1535,25 +1535,25 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
   fi
 
   echo
-  echo "${Y}Kurulacak sistem${N}"
-  echo "  Sürüm       : $(edition_title "$edition")"
+  echo "${Y}System to be installed${N}"
+  echo "  Edition     : $(edition_title "$edition")"
   if [[ "$disk_mode" == "partial" ]]; then
-    echo "  Disk        : $disk ($(human_size "$disk_bytes")) — ${G}${partial_size} MiB alan, mevcut bölümler korunur${N}"
+    echo "  Disk        : $disk ($(human_size "$disk_bytes")) — ${G}${partial_size} MiB space, existing partitions preserved${N}"
   elif [[ "$disk_mode" == "existing" ]]; then
-    echo "  Disk        : $disk — ${R}$existing_part FORMATLANACAK${N}, diğer bölümler korunur"
+    echo "  Disk        : $disk — ${R}$existing_part WILL BE FORMATTED${N}, other partitions preserved"
   else
-    echo "  Disk        : $disk ($(human_size "$disk_bytes")) — ${R}TÜM VERİLER SİLİNECEK${N}"
+    echo "  Disk        : $disk ($(human_size "$disk_bytes")) — ${R}ALL DATA WILL BE ERASED${N}"
   fi
-  echo "  Dosya sistemi: $fs_type$([[ "$fs_type" == "btrfs" ]] && [[ "$snapshots" == 1 ]] && echo ' + snapper/grub-btrfs')"
-  echo "  Şifreleme   : $( ((encrypt)) && echo 'LUKS (her açılışta parola sorar)' || echo 'kapalı')"
-  echo "  Takas       : $(swap_label)"
-  echo "  Sürücüler   : $driver_note"
-  echo "  Önyükleme   : $(is_efi && echo UEFI || echo BIOS)"
-  echo "  Makine adı  : $hostname_v   Saat dilimi: $timezone   Klavye: $kb   Dil: $lang.UTF-8"
+  echo "  Filesystem: $fs_type$([[ "$fs_type" == "btrfs" ]] && [[ "$snapshots" == 1 ]] && echo ' + snapper/grub-btrfs')"
+  echo "  Encryption  : $( ((encrypt)) && echo 'LUKS (passphrase at every boot)' || echo 'off')"
+  echo "  Swap          : $(swap_label)"
+  echo "  Drivers     : $driver_note"
+  echo "  Boot mode   : $(is_efi && echo UEFI || echo BIOS)"
+  echo "  Hostname   : $hostname_v   Timezone: $timezone   Keyboard: $kb   Language: $lang.UTF-8"
   if (( firstboot )); then
-    echo "  Kullanıcı   : ilk açılışta Plasma Setup ile oluşturulacak   Root: kilitli"
+    echo "  User        : Created in Plasma Setup on first boot   Root: locked"
   else
-    echo "  Kullanıcı   : ${username:-yok}$( ((user_admin)) && [[ -n "$username" ]] && echo ' (sudo)')   Root: $([[ -n "$root_hash" ]] && echo parolalı || echo kilitli)"
+    echo "  User        : ${username:-none}$( ((user_admin)) && [[ -n "$username" ]] && echo ' (sudo)')   Root: $([[ -n "$root_hash" ]] && echo "password set" || echo locked)"
   fi
   echo "  limon       : $(limon_label)"
   echo

@@ -26,14 +26,14 @@ else
 fi
 horos_theme
 
-result_menu() { # $1 mesaj; whiptail yoksa/iptal edilirse 1 döner
+result_menu() { # $1 mesaj; whiptail nonesa/iptal edilirse 1 döner
   local msg="$1" a
   command -v whiptail >/dev/null 2>&1 || return 1
-  a="$(whiptail --title "HorOS Kurulumu" --menu "$msg" 22 78 4 \
-    "r" "Yeniden başlat" \
-    "t" "Tekrar dene" \
-    "k" "Kapat" \
-    "s" "Kabuk" 3>&1 1>&2 2>&3)" || return 1
+  a="$(whiptail --title "HorOS Installation" --menu "$msg" 22 78 4 \
+    "b" "Reboot" \
+    "r" "Retry" \
+    "p" "Power off" \
+    "s" "Shell" 3>&1 1>&2 2>&3)" || return 1
   a="${a#\"}"; a="${a%\"}"
   [[ -n "$a" ]] || return 1
   printf '%s' "$a"
@@ -46,53 +46,53 @@ while true; do
 
   # Bitti / iptal / hata: kısa sonuç menüsü
   if (( rc == 0 )); then
-    msg="Kurulum tamamlandı.\nUSB/ISO'yu çıkarıp yeniden başlatabilirsin."
+    msg="Installation complete.\nRemove the USB/ISO and reboot."
   elif (( rc == 130 )); then
-    msg="Kurulum iptal edildi."
+    msg="Installation cancelled."
   elif (( rc == 99 )); then
-    msg="Kurulum için bazı bilgiler eksik.\nHedef disk ve seçenekleri denetleyip tekrar dene."
+    msg="Some installation information is missing.\nCheck the target disk and options, then retry."
   else
-    msg="Kurulum tamamlanmadı (kod: $rc)."
+    msg="Installation failed (code: $rc)."
     case "$rc" in
-      10) msg+="\nAşama: kurulum yapılandırması." ;;
-      11) msg+="\nAşama: paket hazırlığı." ;;
-      12) msg+="\nAşama: hedef bağlamaları kapatma." ;;
-      13) msg+="\nAşama: mevcut bölümü hazırlama." ;;
-      14) msg+="\nAşama: boş alan planı değişti veya artık geçersiz." ;;
-      15) msg+="\nAşama: hedef disk kayboldu veya boyutu değişti." ;;
-      20) msg+="\nAşama: Archinstall başarısız." ;;
-      21) msg+="\nAşama: HorOS dosyalarını uygulama." ;;
-      22) msg+="\nAşama: Plasma Setup başlatma hazırlığı. Günlüğü kontrol et." ;;
-      23) msg+="\nAşama: HorOS duvar kâğıdı veya Plasma aracı eksik." ;;
-      25) msg+="\nAşama: Limon sistem kurulumu başarısız. Günlüğü kontrol et." ;;
-      24) msg+="\nAşama: Papirus-Dark veya Plasma ikon aracı eksik." ;;
-      31) msg+="\nAşama: kurulu HorOS kökü bulunamadı." ;;
-      32) msg+="\nAşama: kurulu bölümler bağlanamadı." ;;
-      33) msg+="\nAşama: çekirdek dosyası eksik." ;;
-      34) msg+="\nAşama: initramfs dosyası eksik." ;;
-      35) msg+="\nAşama: Plasma ilk kurulum servisi." ;;
-      36) msg+="\nAşama: önyükleyici dosyaları." ;;
-      37) msg+="\nAşama: diğer açılış kontrolleri." ;;
-      *) msg+="\nAşama: beklenmeyen kurulum hatası." ;;
+      10) msg+="\nStage: installation configuration." ;;
+      11) msg+="\nStage: package preparation." ;;
+      12) msg+="\nStage: unmounting target filesystems." ;;
+      13) msg+="\nStage: preparing the existing partition." ;;
+      14) msg+="\nStage: the free-space plan changed or is no longer valid." ;;
+      15) msg+="\nStage: the target disk disappeared or its size changed." ;;
+      20) msg+="\nStage: Archinstall failed." ;;
+      21) msg+="\nStage: applying HorOS files." ;;
+      22) msg+="\nStage: Plasma Setup initialization. Check the log." ;;
+      23) msg+="\nStage: HorOS wallpaper or Plasma tool missing." ;;
+      25) msg+="\nStage: Limon system installation failed. Check the log." ;;
+      24) msg+="\nStage: Papirus-Dark or the Plasma icon tool is missing." ;;
+      31) msg+="\nStage: installed HorOS root not found." ;;
+      32) msg+="\nStage: could not mount installed partitions." ;;
+      33) msg+="\nStage: kernel file missing." ;;
+      34) msg+="\nStage: initramfs file missing." ;;
+      35) msg+="\nStage: Plasma first-boot setup service." ;;
+      36) msg+="\nStage: bootloader files." ;;
+      37) msg+="\nStage: other boot checks." ;;
+      *) msg+="\nStage: unexpected installation error." ;;
     esac
     if [[ -s "$RESULT_LOG" ]]; then
       details="$(tail -n 6 "$RESULT_LOG" | sed ':a;N;$!ba;s/\n/\\n/g')"
       msg+="\n\n$details"
     fi
-    msg+="\n\nAyrıntılar: $RESULT_LOG\nArchinstall: /var/log/archinstall/install.log"
+    msg+="\n\nDetails: $RESULT_LOG\nArchinstall: /var/log/archinstall/install.log"
   fi
 
   if ! a="$(result_menu "$msg")"; then
     echo
     echo -e "$msg"
-    echo "  [Enter] Yeniden başlat   [t] Tekrar dene   [k] Kapat   [s] Kabuk"
+    echo "  [Enter] Reboot   [r] Retry   [p] Power off   [s] Shell"
     read -rp "> " a || { sleep 1; continue; }
   fi
 
   case "${a,,}" in
-    ""|r) systemctl reboot ;;
-    t)    continue ;;
-    k)    systemctl poweroff ;;
+    ""|b) systemctl reboot ;;
+    r)    continue ;;
+    p)    systemctl poweroff ;;
     s|shell) bash ;;   # çıkınca kurulum yeniden açılır
   esac
 done

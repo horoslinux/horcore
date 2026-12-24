@@ -1,5 +1,3 @@
-// Use the HorOS image for the application launcher button.
+// Plasma 6 Kickoff accepts an absolute image path in its icon setting.
 applet.currentConfigGroup = ["General"];
-applet.writeConfig("icon", "horos");
-applet.writeConfig("customButtonImage", "file:///usr/share/pixmaps/horos.png");
-applet.writeConfig("useCustomButtonImage", true);
+applet.writeConfig("icon", "/usr/share/pixmaps/horos.png");

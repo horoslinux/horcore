@@ -203,8 +203,24 @@ fi
 cp -f "$setup_pkg" "$REPO_DIR/"
 repo-add -q "$REPO_DIR/horos-offline.db.tar.gz" "$REPO_DIR/${setup_pkg##*/}"
 
-# limon kaynağı: çevrimdışı kurulumda git olmadan kopyalanır.
-if (( refresh )) || [[ ! -f "$OFFLINE_DIR/limon/pyproject.toml" ]]; then
+# Prefer the adjacent Limon checkout when available. Override with
+# LIMON_SOURCE_DIR to build from another checkout.
+limon_local="${LIMON_SOURCE_DIR:-$ROOT/../limon}"
+if [[ -f "$limon_local/pyproject.toml" && -d "$limon_local/limon" ]]; then
+  if [[ "$limon_local" -ef "$OFFLINE_DIR/limon" ]]; then
+    echo "error: Limon source must be outside the offline staging directory" >&2
+    exit 1
+  fi
+  echo "+ staging Limon from $limon_local"
+  limon_tmp="$(mktemp -d "$OFFLINE_DIR/.limon.XXXXXX")"
+  tar -C "$limon_local" --exclude='__pycache__' --exclude='*.pyc' --exclude='.env' \
+    -cf - pyproject.toml README.md LICENSE limon | tar -C "$limon_tmp" -xf -
+  rm -rf "$OFFLINE_DIR/limon"
+  mv "$limon_tmp" "$OFFLINE_DIR/limon"
+elif [[ -n "${LIMON_SOURCE_DIR:-}" ]]; then
+  echo "error: invalid LIMON_SOURCE_DIR: $limon_local" >&2
+  exit 1
+elif (( refresh )) || [[ ! -f "$OFFLINE_DIR/limon/pyproject.toml" ]]; then
   echo "+ git clone --depth 1 $LIMON_REPO $OFFLINE_DIR/limon"
   rm -rf "$OFFLINE_DIR/limon"
   if ! git clone --depth 1 "$LIMON_REPO" "$OFFLINE_DIR/limon"; then

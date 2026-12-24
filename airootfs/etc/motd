@@ -5,9 +5,9 @@
 |  _  | (_) | |  | |_| |___) |
 |_| |_|\___/|_|   \___/|____/
 
-HorOS Linux — terminal-first, Arch tabanlı sistem
+HorOS Linux — terminal-first, Arch-based system
 
-Komutlar:
-  horos               Kurulum sihirbazını başlat (TUI)
-  horos-installer-tui TUI kurulum aracını doğrudan başlat
+Commands:
+  horos               Start the installation wizard (TUI)
+  horos-installer-tui Start the TUI installer directly
 
