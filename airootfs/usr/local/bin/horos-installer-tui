@@ -316,7 +316,7 @@ tui_main() {
   trap cleanup EXIT
   swap_mib="$(swap_size_for_ram)"
   detect_drivers
-  extras=""                  # limon her kurulumda temel; provider isteğe bağlı
+  extras="all"               # Limon tüm sağlayıcı SDK’larıyla kurulur
 
   loadkeys "$kb" 2>/dev/null || true
   step_hostname

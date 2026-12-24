@@ -17,7 +17,7 @@ Y=$'\e[1;33m'; R=$'\e[1;31m'; G=$'\e[1;32m'; D=$'\e[2m'; N=$'\e[0m'
 # ---- Durum (özet ekranındaki her satır bir değişken) ----
 kb=us; timezone=UTC
 lang="en_US"
-edition=""; extras=""
+edition=""; extras="all"
 disk=""; disk_bytes=0; disk_sec=512
 # Kurulum modu: "full" = tüm diski sil; "partial" = mevcut bölümleri koru, boş alana kur.
 disk_mode=""; partial_start=0; partial_size=0
@@ -1072,13 +1072,16 @@ stage_tree(offline_limon_src, "/usr/share/horos/offline/limon")
 for wheel in sorted(glob.glob(os.path.join(offline_wheels, "*.whl"))):
     commands.append(write_cmd(wheel, "/usr/share/horos/offline/wheels/" + os.path.basename(wheel)))
 
-limon_package = offline_limon_src + (f"[{extras}]" if extras else "")
+# Kurulu Limon her zaman Gemini, OpenAI ve Claude SDK'larını içerir.
+limon_package = offline_limon_src + "[all]"
+limon_imports = "import google.genai, openai, anthropic"
 limon_command = (
     "umask 022 && python3 -m venv /opt/horos/limon "
     "&& /opt/horos/limon/bin/python -m pip install --no-index "
     f"--find-links {shlex.quote(offline_wheels)} setuptools wheel "
     "&& /opt/horos/limon/bin/python -m pip install --no-index "
     f"--find-links {shlex.quote(offline_wheels)} {shlex.quote(limon_package)} "
+    f"&& /opt/horos/limon/bin/python -c {shlex.quote(limon_imports)} "
     "&& test -x /opt/horos/limon/bin/limon "
     "&& mkdir -p /usr/local/bin && ln -sfn /opt/horos/limon/bin/limon /usr/local/bin/limon"
 )
