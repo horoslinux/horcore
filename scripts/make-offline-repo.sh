@@ -203,10 +203,10 @@ fi
 cp -f "$setup_pkg" "$REPO_DIR/"
 repo-add -q "$REPO_DIR/horos-offline.db.tar.gz" "$REPO_DIR/${setup_pkg##*/}"
 
-# Prefer the adjacent Limon checkout when available. Override with
-# LIMON_SOURCE_DIR to build from another checkout.
-limon_local="${LIMON_SOURCE_DIR:-$ROOT/../limon}"
-if [[ -f "$limon_local/pyproject.toml" && -d "$limon_local/limon" ]]; then
+# LIMON_SOURCE_DIR açıkça verilirse yerel kaynak kullanılır. Varsayılan kaynak
+# GitHub'daki en son yayımlanmış kararlı sürümdür.
+limon_local="${LIMON_SOURCE_DIR:-}"
+if [[ -n "$limon_local" && -f "$limon_local/pyproject.toml" && -d "$limon_local/limon" ]]; then
   if [[ "$limon_local" -ef "$OFFLINE_DIR/limon" ]]; then
     echo "error: Limon source must be outside the offline staging directory" >&2
     exit 1
@@ -217,17 +217,45 @@ if [[ -f "$limon_local/pyproject.toml" && -d "$limon_local/limon" ]]; then
     -cf - pyproject.toml README.md LICENSE limon | tar -C "$limon_tmp" -xf -
   rm -rf "$OFFLINE_DIR/limon"
   mv "$limon_tmp" "$OFFLINE_DIR/limon"
+  rm -f "$OFFLINE_DIR/.limon-release"
 elif [[ -n "${LIMON_SOURCE_DIR:-}" ]]; then
   echo "error: invalid LIMON_SOURCE_DIR: $limon_local" >&2
   exit 1
-elif (( refresh )) || [[ ! -f "$OFFLINE_DIR/limon/pyproject.toml" ]]; then
-  echo "+ git clone --depth 1 $LIMON_REPO $OFFLINE_DIR/limon"
-  rm -rf "$OFFLINE_DIR/limon"
-  if ! git clone --depth 1 "$LIMON_REPO" "$OFFLINE_DIR/limon"; then
-    echo "error: git clone $LIMON_REPO failed" >&2
-    exit 1
+else
+  limon_tag="$(python3 - <<'PY'
+import json
+import urllib.request
+
+url = 'https://api.github.com/repos/horoslinux/limon/releases/latest'
+request = urllib.request.Request(url, headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'horcore-build'})
+with urllib.request.urlopen(request, timeout=30) as response:
+    tag = json.load(response)['tag_name']
+if not isinstance(tag, str) or not tag or tag.startswith('-'):
+    raise SystemExit('invalid Limon release tag')
+print(tag)
+PY
+  )" || { echo "error: cannot resolve latest Limon release" >&2; exit 1; }
+  if (( refresh )) || [[ ! -f "$OFFLINE_DIR/limon/pyproject.toml" ]] \
+     || [[ "$(cat "$OFFLINE_DIR/.limon-release" 2>/dev/null || true)" != "$limon_tag" ]]; then
+    echo "+ staging Limon release $limon_tag"
+    limon_tmp="$(mktemp -d "$OFFLINE_DIR/.limon.XXXXXX")"
+    if ! git clone --depth 1 --branch "$limon_tag" "$LIMON_REPO" "$limon_tmp/source"; then
+      rm -rf "$limon_tmp"
+      echo "error: Limon release checkout failed" >&2
+      exit 1
+    fi
+    if [[ ! -f "$limon_tmp/source/pyproject.toml" || ! -d "$limon_tmp/source/limon" ]]; then
+      rm -rf "$limon_tmp"
+      echo "error: Limon release has unexpected source layout" >&2
+      exit 1
+    fi
+    rm -rf "$limon_tmp/source/.git" "$OFFLINE_DIR/limon"
+    mv "$limon_tmp/source" "$OFFLINE_DIR/limon"
+    rmdir "$limon_tmp"
+    printf '%s\n' "$limon_tag" > "$OFFLINE_DIR/.limon-release"
+  else
+    echo "Limon release $limon_tag already staged"
   fi
-  rm -rf "$OFFLINE_DIR/limon/.git"
 fi
 
 # Temel, sağlayıcı ve derleme bağımlılıklarını aynı wheelhouse içine al.

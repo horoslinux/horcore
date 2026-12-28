@@ -52,6 +52,8 @@ sudo ./build.sh --keep # reuse work/ for a quick rebuild
 
 The build creates (or reuses) the bundled offline repository before invoking `mkarchiso`. The first build downloads every target package and limon's Python wheels, so it needs a few GB and takes a while; later builds reuse `offline/` when the package list has not changed.
 
+Each build resolves the latest stable [Limon GitHub release](https://github.com/horoslinux/limon/releases) and stages its tagged source. The staged release is reused when the tag is unchanged. This check requires internet access. To build from a local checkout instead, set `LIMON_SOURCE_DIR` to its absolute path when running the build. The installer still installs Limon from the bundled files without internet access.
+
 ```bash
 sudo ./scripts/make-offline-repo.sh --refresh  # refresh package versions/wheels
 ```
