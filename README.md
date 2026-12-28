@@ -13,7 +13,7 @@ HorOS is 64-bit only (no 32-bit/x86 support).
 | RAM (installed system) | 4 GB | 8 GB |
 | Disk | 16 GB | 40 GB SSD |
 | USB medium | 4 GB | 16 GB (offline ISO) |
-| Network | Not required (offline installation only) | |
+| Network | Not required | |
 | Firmware | BIOS (legacy/MBR) or 64-bit UEFI | UEFI |
 
 Notes:
