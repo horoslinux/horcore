@@ -59,8 +59,8 @@ if [[ -z "$EDITION" || ! -f "$ROOT/airootfs/usr/share/horos/profiles/$EDITION/pa
 fi
 
 FIRSTBOOT_DST="$ROOT/airootfs/usr/share/horos/firstboot"
-if ! bash "$ROOT/make-plasma-setup.sh"; then
-  echo "warning: make-plasma-setup.sh failed" >&2
+if ! bash "$ROOT/scripts/make-plasma-setup.sh"; then
+  echo "warning: scripts/make-plasma-setup.sh failed" >&2
 fi
 if ! compgen -G "$FIRSTBOOT_DST/plasma-setup-[0-9]*.pkg.tar.*" >/dev/null; then
   echo "error: no plasma-setup-*.pkg.tar.* in $FIRSTBOOT_DST" >&2
@@ -73,20 +73,20 @@ echo "plasma-setup: $(basename "$(ls "$FIRSTBOOT_DST"/plasma-setup-[0-9]*.pkg.ta
 OFFLINE_SRC="$ROOT/offline"
 OFFLINE_DST="$ROOT/airootfs/usr/share/horos/offline"
 rm -rf "$OFFLINE_DST"
-echo "+ bash $ROOT/make-offline-repo.sh"
-bash "$ROOT/make-offline-repo.sh"
+echo "+ bash $ROOT/scripts/make-offline-repo.sh"
+bash "$ROOT/scripts/make-offline-repo.sh"
 for required in \
   "$OFFLINE_SRC/repo/horos-offline.db" \
   "$OFFLINE_SRC/limon/pyproject.toml"; do
   if [[ ! -e "$required" ]]; then
-    echo "error: missing $required (sudo ./make-offline-repo.sh)" >&2
+    echo "error: missing $required (sudo ./scripts/make-offline-repo.sh)" >&2
     exit 1
   fi
 done
 shopt -s nullglob
 offline_wheels=("$OFFLINE_SRC/wheels"/*.whl)
 if (( ${#offline_wheels[@]} == 0 )); then
-  echo "error: no wheels in $OFFLINE_SRC/wheels (sudo ./make-offline-repo.sh --refresh)" >&2
+  echo "error: no wheels in $OFFLINE_SRC/wheels (sudo ./scripts/make-offline-repo.sh --refresh)" >&2
   exit 1
 fi
 echo "+ cp -a $OFFLINE_SRC/{repo,limon,wheels} $OFFLINE_DST/"

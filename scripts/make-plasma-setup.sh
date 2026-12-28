@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# usage: sudo ./make-plasma-setup.sh [--refresh]
+# usage: sudo ./scripts/make-plasma-setup.sh [--refresh]
 set -euo pipefail
 
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/airootfs/usr/share/horos/firstboot"
 SRC_PKGBUILD="$ROOT/pkgbuilds/plasma-setup/PKGBUILD"
 REPO_URL="https://invent.kde.org/plasma/plasma-setup.git"
@@ -11,7 +11,7 @@ refresh=0
 for arg in "$@"; do
   case "$arg" in
     --refresh) refresh=1 ;;
-    -h|--help) echo "usage: sudo ./make-plasma-setup.sh [--refresh]"; exit 0 ;;
+    -h|--help) echo "usage: sudo ./scripts/make-plasma-setup.sh [--refresh]"; exit 0 ;;
     *) echo "error: unknown option: $arg" >&2; exit 1 ;;
   esac
 done

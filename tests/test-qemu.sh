@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# HorOS Linux — ISO'yu QEMU'da dene.   BIOS: ./test-qemu.sh   UEFI: UEFI=1 ./test-qemu.sh
+# HorOS Linux — ISO'yu QEMU'da dene.   BIOS: ./tests/test-qemu.sh   UEFI: UEFI=1 ./tests/test-qemu.sh
 # Kaynaklar: QEMU_RAM=6144 QEMU_CPUS=4 (MB / çekirdek)
 set -euo pipefail
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 shopt -s nullglob
 isos=("$ROOT"/out/*.iso)
 if ((${#isos[@]} == 0)); then

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # HorOS Linux — ISO'ya gömülecek çevrimdışı pacman deposunu hazırlar.
 #
-# Kullanım: sudo ./make-offline-repo.sh [--refresh]
+# Kullanım: sudo ./scripts/make-offline-repo.sh [--refresh]
 #
 # Depo offline/repo altında oluşur; build.sh bunu ISO'nun
 # /usr/share/horos/offline/repo yoluna kopyalar. limon kaynak ağacı ve pip
@@ -12,7 +12,7 @@
 # Güncellemek için --refresh kullan.
 set -euo pipefail
 
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 refresh=0
@@ -20,7 +20,7 @@ for arg in "$@"; do
   case "$arg" in
     --refresh) refresh=1 ;;
     -h|--help)
-      echo "usage: sudo ./make-offline-repo.sh [--refresh]"
+      echo "usage: sudo ./scripts/make-offline-repo.sh [--refresh]"
       echo "  --refresh  redownload packages, limon, wheels"
       exit 0
       ;;
