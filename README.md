@@ -1,6 +1,6 @@
 # HorOS Linux
 
-An AI-native, Arch Linux based Live ISO with a terminal installation wizard. The current edition is **HorOS KDE** (KDE Plasma desktop); Server editions will return later as separate ISOs. The [limon](https://github.com/horoslinux/limon) AI assistant is installed with every system; you pick the provider during setup.
+An AI-native, Arch Linux based Live ISO with a terminal installation wizard. The current edition is **HorOS KDE** (KDE Plasma desktop); Server editions will return later as separate ISOs. The [limon](https://github.com/horoslinux/limon) AI assistant is installed with every system.
 
 ## Minimum system requirements
 
