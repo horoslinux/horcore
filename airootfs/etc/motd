@@ -1,13 +1,4 @@
-
- _   _            ___  ____
-| | | | ___  _ __/ _ \/ ___|
-| |_| |/ _ \| '__| | | \___ \
-|  _  | (_) | |  | |_| |___) |
-|_| |_|\___/|_|   \___/|____/
-
 HorOS Linux — terminal-first, Arch-based system
 
-Commands:
-  horos               Start the installation wizard (TUI)
-  horos-installer-tui Start the TUI installer directly
+Run horos to start the installation wizard.
 

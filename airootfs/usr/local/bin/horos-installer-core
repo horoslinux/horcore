@@ -17,7 +17,7 @@ Y=$'\e[1;33m'; R=$'\e[1;31m'; G=$'\e[1;32m'; D=$'\e[2m'; N=$'\e[0m'
 # ---- Durum (özet ekranındaki her satır bir değişken) ----
 kb=us; timezone=UTC
 lang="en_US"
-edition=""; extras="all"
+edition=""
 disk=""; disk_bytes=0; disk_sec=512
 # Kurulum modu: "full" = tüm diski sil; "partial" = mevcut bölümleri koru, boş alana kur.
 disk_mode=""; partial_start=0; partial_size=0
@@ -72,18 +72,6 @@ edition_title() { # $1: sürüm (profiles/<sürüm>/title)
   local f="$PROFILE_DIR/$1/title"
   if [[ -f "$f" ]]; then head -n1 "$f"; else echo "$1"; fi
 }
-
-limon_label() {
-  # limon tabanı her kurulumda gelir; extras yalnızca provider SDK'larını ekler.
-  case "$extras" in
-    all)    echo "Installed (Claude, OpenAI, Gemini)" ;;
-    claude) echo "Installed (Claude)" ;;
-    openai) echo "Installed (OpenAI)" ;;
-    gemini) echo "Installed (Gemini)" ;;
-    *)      echo "Installed (base; configure providers with limon config)" ;;
-  esac
-}
-
 
 # ---------------------------------------------------------------- takas (swap)
 swap_size_for_ram() { # MiB; küçük RAM'de 2x, orta RAM'de 1x, büyük RAM'de 8 GiB
@@ -577,7 +565,7 @@ generate_config() { # $1: çıktı dosyası
   is_efi && efi=1
   compgen -G '/sys/class/net/*/wireless' >/dev/null && wifi=1
 
-  H_EDITION="$edition" H_PDIR="$PROFILE_DIR" H_EXTRAS="$extras" \
+  H_EDITION="$edition" H_PDIR="$PROFILE_DIR" \
   H_LANG="$lang" \
   H_TZ="$timezone" H_KB="$kb" H_HOST="$hostname_v" H_DISK="$disk" H_BYTES="$disk_bytes" \
   H_SEC="$disk_sec" H_EFI="$efi" H_WIFI="$wifi" H_USER="$username" H_USERHASH="$user_hash" \
@@ -592,7 +580,7 @@ import base64
 
 E = os.environ
 out = sys.argv[1]
-edition, pdir, extras = E["H_EDITION"], E["H_PDIR"], E["H_EXTRAS"]
+edition, pdir = E["H_EDITION"], E["H_PDIR"]
 lang = E.get("H_LANG") or "en_US"
 enc = "UTF-8"
 username, user_hash, admin = E["H_USER"], E["H_USERHASH"], E["H_ADMIN"] == "1"
@@ -1555,7 +1543,7 @@ begin_install() { # TUI son onayı zaten aldı; burada INSTALL onayı sorulmaz.
   else
     echo "  User        : ${username:-none}$( ((user_admin)) && [[ -n "$username" ]] && echo ' (sudo)')   Root: $([[ -n "$root_hash" ]] && echo "password set" || echo locked)"
   fi
-  echo "  limon       : $(limon_label)"
+  echo "  limon       : Installed (Claude, OpenAI, Gemini)"
   echo
   local cfg paths
   cfg="$(mktemp --suffix=.json /tmp/horos-archinstall.XXXXXX)" || { echo "error: cannot create configuration file" >&2; return 10; }

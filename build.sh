@@ -11,9 +11,8 @@ for arg in "$@"; do
     --clean) clean=1 ;;
     --keep)  clean=0 ;;
     -h|--help)
-      echo "usage: sudo ./build.sh [--keep|--clean]"
-      echo "  --clean         rm -rf work/ (default)"
-      echo "  --keep          keep work/"
+      echo "Usage: sudo ./build.sh [--keep]"
+      echo "  --keep  reuse work/ instead of starting clean"
       exit 0
       ;;
     *)
